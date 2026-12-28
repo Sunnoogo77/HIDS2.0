@@ -47,6 +47,10 @@ class Settings(BaseSettings):
     # --- Identité de la machine (portée par chaque événement) ---
     HOST_NAME: str = Field("", alias="HIDS_HOST_NAME")
 
+    # --- Export vers un SIEM (docs/SIEM.md) ---
+    # Vide : DATA_DIR/export.json, s'il existe.
+    EXPORT_FILE: Path | None = Field(None, alias="HIDS_EXPORT_FILE")
+
     # --- Limites de stockage ---
     LOG_MAX_MB: int = Field(10, ge=1, alias="HIDS_LOG_MAX_MB")
     LOG_BACKUPS: int = Field(5, ge=1, alias="HIDS_LOG_BACKUPS")
@@ -74,6 +78,11 @@ class Settings(BaseSettings):
                 "Générez-en un : openssl rand -hex 32"
             )
         return value
+
+    @field_validator("EXPORT_FILE", mode="before")
+    @classmethod
+    def _empty_is_unset(cls, value):
+        return value or None
 
     @property
     def origins(self) -> list[str]:

@@ -7,8 +7,9 @@ import gzip
 import json
 import socket
 import uuid
+import zlib
 from datetime import timedelta
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from sqlalchemy import delete, func, select
 
@@ -126,6 +127,49 @@ def search(*, page: int = 1, limit: int = 50, after: int | None = None, alerts: 
         return [json.loads(body) for body in db.scalars(query.limit(limit))], total
 
 
+def _chained(row) -> dict:
+    return {**json.loads(row.body), "chain": {"prev": row.prev_mac, "mac": row.mac}}
+
+
+def archived(after: int) -> Iterator[dict]:
+    """Événements archivés de numéro supérieur à `after`, dans l'ordre."""
+    for path in sorted(ARCHIVE_DIR.glob("events-*.jsonl.gz")):
+        try:
+            if int(path.name.split("-")[2].split(".")[0]) <= after:
+                continue
+            with gzip.open(path, "rt", encoding="utf-8") as lines:
+                for line in lines:
+                    event = json.loads(line)
+                    if event["seq"] > after:
+                        yield event
+        except (OSError, EOFError, ValueError, KeyError, IndexError, zlib.error):
+            logger.exception("Archive illisible : %s", path)
+
+
+def read_after(after: int, limit: int) -> tuple[list[dict], int]:
+    """Événements scellés qui suivent `after`, archives comprises.
+
+    Le second résultat est le nombre d'événements perdus juste après `after`,
+    parce que la limite de stockage a aussi effacé leur archive.
+    """
+    with read_tx() as db:
+        pruned = db.get(EngineState, 1).pruned_seq
+        if after >= pruned:
+            rows = db.scalars(select(EventRow).where(EventRow.seq > after).order_by(EventRow.seq).limit(limit))
+            return [_chained(row) for row in rows], 0
+    events = []
+    for event in archived(after):
+        # Un trou au milieu arrête le lot : il sera compté au prochain appel.
+        if event["seq"] > pruned or (events and event["seq"] != events[-1]["seq"] + 1):
+            break
+        events.append(event)
+        if len(events) == limit:
+            break
+    if not events:
+        return [], pruned - after
+    return events, events[0]["seq"] - after - 1
+
+
 def recorded(db, kind: str, item_id: int, action: str) -> bool:
     """Vrai si le journal contient déjà cette action pour cet élément."""
     return db.scalar(select(EventRow.seq).where(
@@ -174,8 +218,7 @@ def _archive(rows) -> None:
     path = ARCHIVE_DIR / f"events-{rows[0].seq:012d}-{rows[-1].seq:012d}.jsonl.gz"
     with gzip.open(path, "wt", encoding="utf-8") as out:
         for row in rows:
-            out.write(json.dumps({**json.loads(row.body), "chain": {"prev": row.prev_mac, "mac": row.mac}},
-                                 ensure_ascii=False) + "\n")
+            out.write(json.dumps(_chained(row), ensure_ascii=False) + "\n")
     # Les archives les plus anciennes partent quand le total dépasse la limite.
     files = sorted(ARCHIVE_DIR.glob("events-*.jsonl.gz"), reverse=True)
     size = 0
