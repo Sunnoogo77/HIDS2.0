@@ -1,27 +1,17 @@
-# 1. Use a lightweight Python base image
-FROM python:3.10-slim
+FROM python:3.12-slim
 
-# 2. Set working directory
 WORKDIR /app
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 
-# 3. Install system dependencies (if any)
-RUN apt-get update && apt-get install -y \
-    build-essential \
- && rm -rf /var/lib/apt/lists/*
-
-# 4. Copy and install Python requirements
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# 5. Copy your backend code
-COPY . .
+COPY app ./app
+RUN mkdir -p data logs && chmod 750 data logs
 
-# 6. Create directories for SQLite data and logs, and make them writable
-RUN mkdir -p /app/data /app/logs && \
-    chmod 755 /app/data /app/logs
-
-# 7. Expose the port your FastAPI app listens on
 EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s \
+  CMD python -c "import json,urllib.request as u; assert json.load(u.urlopen('http://127.0.0.1:8000/api/status'))['status'] == 'ok'"
 
-# 8. Default command: start Uvicorn with live reload in dev
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+# Un seul processus : le planificateur et le journal vivent dedans.
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--no-server-header"]

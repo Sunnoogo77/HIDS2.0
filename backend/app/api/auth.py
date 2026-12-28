@@ -1,23 +1,20 @@
-# File: backend/app/api/auth.py
-from fastapi import APIRouter, HTTPException, status, Depends
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import OAuth2PasswordRequestForm
-from app.models.auth import AuthLogin, Token
-from app.services.auth_service import authenticate_user, generate_user_token
 
-router = APIRouter(tags=["auth"])
+from app.core.security import client_ip, create_access_token
+from app.models.auth import Token
+from app.services.auth_service import TooManyAttempts, authenticate
+
+router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
-@router.post("/auth/login", response_model=Token)
-# def login(form_data: AuthLogin):
-def login(form_data: OAuth2PasswordRequestForm = Depends()):
-    """
-    Authenticate user and return JWT token.
-    """
-    user = authenticate_user(form_data.username, form_data.password)
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect username or password",
-        )
-    access_token = generate_user_token(user)
-    return {"access_token": access_token, "token_type": "bearer"}
+@router.post("/login", response_model=Token)
+def login(request: Request, form: OAuth2PasswordRequestForm = Depends()):
+    try:
+        user = authenticate(form.username, form.password, client_ip(request))
+    except TooManyAttempts as exc:
+        raise HTTPException(429, "Trop d'échecs, réessayez plus tard",
+                            headers={"Retry-After": str(exc.retry_after)}) from None
+    if user is None:
+        raise HTTPException(401, "Nom d'utilisateur ou mot de passe incorrect")
+    return Token(access_token=create_access_token(user))

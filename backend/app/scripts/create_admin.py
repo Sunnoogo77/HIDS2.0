@@ -1,103 +1,63 @@
+"""Crée un compte ou réinitialise son mot de passe, en local.
+
+    python -m app.scripts.create_admin --username alice
+
+Le mot de passe est demandé au clavier, ou lu dans HIDS_ADMIN_PASSWORD. Il n'est
+pas accepté en argument : il resterait dans l'historique du shell.
+"""
 import argparse
+import getpass
 import os
 import sys
-from pathlib import Path
-
-
-def _bootstrap_paths() -> None:
-    repo_root = Path(__file__).resolve().parents[3]
-    backend_dir = repo_root / "backend"
-    sys.path.insert(0, str(backend_dir))
-
-
-def _ensure_jwt_secret() -> None:
-    if not os.getenv("JWT_SECRET"):
-        os.environ["JWT_SECRET"] = "dev-secret"
-        print("WARN: JWT_SECRET not set; using temporary dev-secret for this script.")
-
-
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Create or update an admin user in SQLite.")
-    parser.add_argument("--username", required=True, help="Username to create/update.")
-    parser.add_argument("--password", help="Password for new user or reset.")
-    parser.add_argument("--email", help="Email address (default: <username>@local).")
-    parser.add_argument("--admin", dest="is_admin", action="store_true", default=True)
-    parser.add_argument("--no-admin", dest="is_admin", action="store_false")
-    parser.add_argument("--reset-password", action="store_true", help="Reset password if user exists.")
-    parser.add_argument("--make-admin", action="store_true", help="Force admin flag if user exists.")
-    return parser.parse_args()
 
 
 def main() -> int:
-    _bootstrap_paths()
-    _ensure_jwt_secret()
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--username", required=True)
+    parser.add_argument("--email", help="par défaut : <username>@local")
+    parser.add_argument("--no-admin", action="store_true", help="compte en lecture seule")
+    parser.add_argument("--reset-password", action="store_true", help="pour un compte existant")
+    args = parser.parse_args()
 
-    from app.db.session import SessionLocal, commit_with_retry
-    from app.db.models import User as ORMUser
-    from app.services.auth_service import get_password_hash
+    password = os.environ.get("HIDS_ADMIN_PASSWORD")
+    if not password:
+        password = getpass.getpass("Mot de passe : ")
+        if password != getpass.getpass("Confirmation : "):
+            print("Les mots de passe diffèrent.", file=sys.stderr)
+            return 2
 
-    args = parse_args()
-    username = args.username.strip()
-    email = (args.email or f"{username}@local").strip()
+    from pydantic import ValidationError
+    from sqlalchemy import select
 
-    if not username:
-        print("ERROR: username is required.")
-        return 2
+    from app.db.migrations import migrate
+    from app.db.models import User
+    from app.db.session import read_tx
+    from app.models.user import UserCreate
+    from app.services import user_service
 
-    db = SessionLocal()
+    migrate()
+    actor = {"type": "system", "name": f"console:{getpass.getuser()}"}
+    with read_tx() as db:
+        user = db.scalar(select(User).where(User.username == args.username))
     try:
-        user = db.query(ORMUser).filter(ORMUser.username == username).first()
-        if user:
-            print(f"INFO: user '{username}' already exists (id={user.id}).")
-            if not args.reset_password and not args.make_admin:
-                print("No action taken. Re-run with --reset-password and/or --make-admin.")
-                return 0
-
-            changed = False
-            if args.reset_password:
-                if not args.password:
-                    print("ERROR: --reset-password requires --password.")
-                    return 2
-                user.password_hash = get_password_hash(args.password)
-                changed = True
-                print("OK: password updated.")
-
-            if args.make_admin and not user.is_admin:
-                user.is_admin = True
-                changed = True
-                print("OK: admin flag enabled.")
-
-            if changed:
-                commit_with_retry(db)
-            return 0
-
-        if db.query(ORMUser).filter(ORMUser.email == email).first():
-            print(f"ERROR: email '{email}' already exists.")
-            return 2
-
-        if not args.password:
-            print("ERROR: --password is required when creating a user.")
-            return 2
-
-        new_user = ORMUser(
-            username=username,
-            email=email,
-            password_hash=get_password_hash(args.password),
-            is_admin=args.is_admin,
-            is_active=True,
-        )
-        db.add(new_user)
-        commit_with_retry(db)
-        db.refresh(new_user)
-
-        print("OK: user created.")
-        print(f"  username: {username}")
-        print(f"  email:    {email}")
-        print(f"  admin:    {new_user.is_admin}")
-        print(f"  password: {args.password}")
-        return 0
-    finally:
-        db.close()
+        if user and args.reset_password:
+            user_service.change_password(user.id, password, actor, check_current=False)
+            print(f"Mot de passe de {user.username} changé, sessions révoquées.")
+        elif user:
+            print(f"{user.username} existe déjà. Ajoutez --reset-password pour changer son mot de passe.")
+            return 1
+        else:
+            user = user_service.create_user(UserCreate(
+                username=args.username, email=args.email or f"{args.username}@local",
+                password=password, is_admin=not args.no_admin), actor)
+            print(f"Compte {user.username} créé" + (" (administrateur)." if user.is_admin else "."))
+    except ValidationError as exc:
+        print(f"{exc.errors()[0]['loc'][0]} : valeur refusée", file=sys.stderr)
+        return 2
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    return 0
 
 
 if __name__ == "__main__":

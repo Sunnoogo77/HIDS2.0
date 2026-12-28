@@ -1,67 +1,166 @@
-# File: backend/app/db/models.py
 import enum
-from sqlalchemy import Column, String, Boolean, Integer, DateTime, Enum, JSON
-from sqlalchemy.sql import func
+from datetime import timezone
+
+from sqlalchemy import (
+    JSON, Boolean, Column, DateTime, Enum, Integer, LargeBinary, String, Text,
+    TypeDecorator, UniqueConstraint,
+)
+
+from app.core.clock import utcnow
 from app.db.base import Base
 
-class User(Base):
-    __tablename__ = "users"
 
-    id             = Column(Integer, primary_key=True, index=True)
-    username       = Column(String, unique=True, index=True, nullable=False)
-    email          = Column(String, unique=True, index=True, nullable=False)
-    password_hash  = Column(String, nullable=False)
-    is_active      = Column(Boolean, default=True, nullable=False)
-    is_admin       = Column(Boolean, default=False, nullable=False)
-    created_at     = Column(DateTime(timezone=True), server_default=func.now())
-    updated_at     = Column(DateTime(timezone=True), onupdate=func.now())
+class UTCDateTime(TypeDecorator):
+    """SQLite oublie le fuseau : on range en UTC et on relit en UTC."""
+
+    impl = DateTime
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is not None and value.tzinfo is not None:
+            value = value.astimezone(timezone.utc).replace(tzinfo=None)
+        return value
+
+    def process_result_value(self, value, dialect):
+        if value is not None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value
+
 
 class FrequencyEnum(str, enum.Enum):
     minutely = "minutely"
-    hourly   = "hourly"
-    daily    = "daily"
-    weekly   = "weekly"
+    hourly = "hourly"
+    daily = "daily"
+    weekly = "weekly"
+
 
 class StatusEnum(str, enum.Enum):
     active = "active"
     paused = "paused"
     stopped = "stopped"
 
-class MonitoredFile(Base):
+
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True)
+    username = Column(String, unique=True, index=True, nullable=False)
+    email = Column(String, unique=True, index=True, nullable=False)
+    password_hash = Column(String, nullable=False)
+    is_active = Column(Boolean, default=True, nullable=False)
+    is_admin = Column(Boolean, default=False, nullable=False)
+    # Valeur aléatoire portée par les jetons : la changer les révoque tous.
+    session_key = Column(String, nullable=False, default="", server_default="")
+    created_at = Column(UTCDateTime, default=utcnow)
+    updated_at = Column(UTCDateTime, onupdate=utcnow)
+
+
+class _Scheduled:
+    id = Column(Integer, primary_key=True)
+    frequency = Column(Enum(FrequencyEnum, name="frequency_enum"), default=FrequencyEnum.hourly, nullable=False)
+    status = Column(Enum(StatusEnum, name="status_enum"), default=StatusEnum.active, nullable=False)
+    last_scan = Column(UTCDateTime)
+    created_at = Column(UTCDateTime, default=utcnow)
+    updated_at = Column(UTCDateTime, onupdate=utcnow)
+
+
+class _Integrity(_Scheduled):
+    """État courant d'un chemin surveillé.
+
+    Les références vivent dans `Baseline` ; les empreintes copiées ici ne
+    servent qu'à l'affichage et ne sont jamais utilisées pour comparer.
+    """
+
+    path = Column(String, unique=True, nullable=False)
+    # pending | ok | changed | missing | error
+    integrity = Column(String, nullable=False, default="pending", server_default="pending")
+    original_hash = Column(String)
+    reference_hash = Column(String)
+    current_hash = Column(String)
+    reference_version = Column(Integer, nullable=False, default=0, server_default="0")
+    entry_count = Column(Integer, nullable=False, default=0, server_default="0")
+    # Dernière observation : évite de répéter la même alerte à chaque analyse.
+    observed_signature = Column(String)
+    observed_manifest = Column(LargeBinary)
+    changed_at = Column(UTCDateTime)
+    last_error = Column(String)
+    deleted_at = Column(UTCDateTime)
+
+
+class MonitoredFile(_Integrity, Base):
     __tablename__ = "monitored_files"
 
-    id              = Column(Integer, primary_key=True, index=True)
-    path            = Column(String, unique=True, nullable=False)
-    frequency       = Column(Enum(FrequencyEnum, name="frequency_enum"), default=FrequencyEnum.hourly, nullable=False)
-    status          = Column(Enum(StatusEnum, name="status_enum"), default=StatusEnum.active, nullable=False)
-    baseline_hash   = Column(String, nullable=True)
-    current_hash    = Column(String, nullable=True)
-    last_scan       = Column(DateTime(timezone=True), nullable=True)
-    created_at      = Column(DateTime(timezone=True), server_default=func.now())
-    updated_at      = Column(DateTime(timezone=True), onupdate=func.now())
 
-class MonitoredFolder(Base):
+class MonitoredFolder(_Integrity, Base):
     __tablename__ = "monitored_folders"
 
-    id              = Column(Integer, primary_key=True, index=True)
-    path            = Column(String, unique=True, nullable=False)
-    frequency       = Column(Enum(FrequencyEnum, name="frequency_enum"), default=FrequencyEnum.hourly, nullable=False)
-    status          = Column(Enum(StatusEnum, name="status_enum"), default=StatusEnum.active, nullable=False)
-    folder_hash     = Column(String, nullable=True)
-    file_count      = Column(Integer, default=0)
-    last_scan       = Column(DateTime(timezone=True), nullable=True)
-    created_at      = Column(DateTime(timezone=True), server_default=func.now())
-    updated_at      = Column(DateTime(timezone=True), onupdate=func.now())
 
-class MonitoredIP(Base):
+class MonitoredIP(_Scheduled, Base):
     __tablename__ = "monitored_ips"
 
-    id              = Column(Integer, primary_key=True, index=True)
-    ip              = Column(String, unique=True, nullable=False)
-    hostname        = Column(String, nullable=True)
-    frequency       = Column(Enum(FrequencyEnum, name="frequency_enum"), default=FrequencyEnum.hourly, nullable=False)
-    status          = Column(Enum(StatusEnum, name="status_enum"), default=StatusEnum.active, nullable=False)
-    last_status     = Column(JSON, nullable=True)
-    last_scan       = Column(DateTime(timezone=True), nullable=True)
-    created_at      = Column(DateTime(timezone=True), server_default=func.now())
-    updated_at      = Column(DateTime(timezone=True), onupdate=func.now())
+    ip = Column(String, unique=True, nullable=False)
+    hostname = Column(String)
+    last_status = Column(JSON)
+
+
+class Baseline(Base):
+    """Une version de référence. Jamais modifiée ni supprimée (triggers SQL).
+
+    La version 1 contient le manifeste complet ; les suivantes seulement l'écart
+    avec la précédente, pour que l'historique ne remplisse pas le disque.
+    """
+
+    __tablename__ = "baselines"
+    __table_args__ = (UniqueConstraint("kind", "item_id", "version"),)
+
+    id = Column(Integer, primary_key=True)
+    kind = Column(String, nullable=False)
+    item_id = Column(Integer, nullable=False)
+    version = Column(Integer, nullable=False)
+    path = Column(String, nullable=False)
+    # initial | accepted | legacy | migration
+    origin = Column(String, nullable=False)
+    signature = Column(String, nullable=False)
+    content_hash = Column(String)
+    entry_count = Column(Integer, nullable=False, default=0)
+    payload = Column(LargeBinary, nullable=False)
+    reason = Column(Text)
+    created_by = Column(String, nullable=False)
+    created_at = Column(UTCDateTime, nullable=False)
+    mac = Column(String, nullable=False)
+
+
+class EventRow(Base):
+    """Journal en ajout seul, chaîné : voir app/events/store.py."""
+
+    __tablename__ = "events"
+
+    seq = Column(Integer, primary_key=True, autoincrement=False)
+    time = Column(UTCDateTime, nullable=False, index=True)
+    category = Column(String, nullable=False, index=True)
+    action = Column(String, nullable=False)
+    # 0 info … 4 critical
+    severity = Column(Integer, nullable=False, index=True)
+    kind = Column(String, index=True)
+    item_id = Column(Integer, index=True)
+    # Texte exact qui a été scellé. Les colonnes ci-dessus n'en sont que l'index.
+    body = Column(Text, nullable=False)
+    prev_mac = Column(String, nullable=False)
+    mac = Column(String, nullable=False)
+
+
+class EngineState(Base):
+    """Ligne unique : identité de la machine, tête du journal, dernier signe de vie."""
+
+    __tablename__ = "engine_state"
+
+    id = Column(Integer, primary_key=True)
+    host_id = Column(String, nullable=False)
+    head_seq = Column(Integer, nullable=False, default=0)
+    head_mac = Column(String, nullable=False, default="")
+    # Tout événement de numéro <= pruned_seq a été archivé puis retiré.
+    pruned_seq = Column(Integer, nullable=False, default=0)
+    pruned_mac = Column(String, nullable=False, default="")
+    seal = Column(String, nullable=False, default="")
+    heartbeat = Column(UTCDateTime)
+    clean_stop = Column(Boolean, nullable=False, default=True)

@@ -4,16 +4,15 @@ from typing import Optional, List
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
-from app.core.security import get_current_active_user
-from app.db.session import SessionLocal
-from app.db.models import MonitoredFile, MonitoredFolder, MonitoredIP
+from app.core.security import get_current_user
 from app.services.network_monitor import get_connections_snapshot
+from app.services.network_streamer import engine_running
 
 
 router = APIRouter(
     prefix="/api/network",
     tags=["network"],
-    dependencies=[Depends(get_current_active_user)],
+    dependencies=[Depends(get_current_user)],
 )
 
 
@@ -55,24 +54,13 @@ def _parse_since(value: Optional[str]) -> Optional[datetime]:
         return None
 
 
-def _engine_running() -> bool:
-    db = SessionLocal()
-    try:
-        files_active = db.query(MonitoredFile).filter(MonitoredFile.status == "active").count()
-        folders_active = db.query(MonitoredFolder).filter(MonitoredFolder.status == "active").count()
-        ips_active = db.query(MonitoredIP).filter(MonitoredIP.status == "active").count()
-        return (files_active + folders_active + ips_active) > 0
-    finally:
-        db.close()
-
-
 @router.get("/connections", response_model=ConnectionsResponse)
 def list_connections(
     since: Optional[str] = Query(None, description="ISO 8601 or epoch seconds/ms"),
     limit: int = Query(500, ge=1, le=5000),
     require_running: bool = Query(True),
 ):
-    running = _engine_running()
+    running = engine_running()
     if require_running and not running:
         ts = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         return ConnectionsResponse(ts=ts, engine_running=False, items=[])

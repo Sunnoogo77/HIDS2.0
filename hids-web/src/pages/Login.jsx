@@ -5,8 +5,8 @@ import { ShieldCheck, Cpu, Activity, BellRing, Lock } from "lucide-react";
 
 export default function Login() {
     const { login, error, loading } = useAuth();
-    const [username, setUsername] = useState("admin_Hids");
-    const [password, setPassword] = useState("st21@g-p@ss!");
+    const [username, setUsername] = useState("");
+    const [password, setPassword] = useState("");
     const navigate = useNavigate();
 
     const submit = async (event) => {
@@ -85,9 +85,6 @@ export default function Login() {
                                     )}
                                 </button>
 
-                                <p className="border-t border-white/10 pt-4 text-center text-xs text-white/40">
-                                    Demo credentials pre-filled
-                                </p>
                             </form>
                         </div>
                     </div>
@@ -139,27 +136,6 @@ export default function Login() {
                                     title="Actionable Alerts"
                                     description="Priority scoring so teams focus on what matters first."
                                 />
-                            </div>
-                        </div>
-
-                        <div className="flex items-center justify-between rounded-2xl border border-white/10 bg-white/5 px-6 py-5">
-                            <div>
-                                <p className="text-sm uppercase tracking-[0.28em] text-white/40">Live posture</p>
-                                <p className="text-lg font-semibold text-white">99.9% hosts secured</p>
-                            </div>
-                            <div className="flex gap-6 text-sm text-white/70">
-                                <div className="space-y-1 text-right">
-                                    <p className="font-semibold text-white">03</p>
-                                    <p className="text-xs uppercase tracking-wider text-white/50">Files</p>
-                                </div>
-                                <div className="space-y-1 text-right">
-                                    <p className="font-semibold text-white">06</p>
-                                    <p className="text-xs uppercase tracking-wider text-white/50">IPs</p>
-                                </div>
-                                <div className="space-y-1 text-right">
-                                    <p className="font-semibold text-white">24</p>
-                                    <p className="text-xs uppercase tracking-wider text-white/50">Alerts cleared</p>
-                                </div>
                             </div>
                         </div>
                     </div>
