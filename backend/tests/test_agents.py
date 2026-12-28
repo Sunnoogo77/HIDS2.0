@@ -375,3 +375,30 @@ def test_exported_copy_is_compared_by_collector(agent):
         host, seq, mac = next(compare.read_copy([json.dumps(exported)]))
         assert (host, seq, mac) == (event["collector"]["id"], event["seq"], event["chain"]["mac"])
     assert formats.to_ecs(event)["host"]["name"] == "web-01"
+
+
+def test_activity_of_one_machine(http, admin, agent):
+    def total(**params):
+        response = http.get("/api/events/activity", headers=admin, params=params)
+        return sum(i["count"] for i in response.json()["items"])
+
+    local = next(h["id"] for h in http.get("/api/hosts", headers=admin).json() if h["local"])
+    before, mine = total(), total(host_id=agent.id)
+    assert 0 < mine < before
+    assert total(host_id=local) < before
+    assert total(host_id="inconnue") == 0
+
+
+def test_report_of_one_machine(http, admin, agent):
+    item = agent.watch("/etc/passwd")
+    agent.sync(agent.report(item, file("a")))
+    agent.sync(agent.report(item, file("b", mt=2)))
+
+    def files(**params):
+        report = http.get("/api/reports", headers=admin, params=params).json()
+        return {i["host_id"] for i in report["inventory"]["files"]}, {e["host"]["id"] for e in report["events"]}
+
+    items, hosts = files(host_id=agent.id)
+    assert items == {agent.id} and hosts == {agent.id}
+    assert agent.id in files()[0]
+    assert files(host_id="inconnue") == (set(), set())

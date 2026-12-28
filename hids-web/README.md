@@ -1,12 +1,17 @@
-# React + Vite
+# Interface web de HIDS
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React et Vite, sans bibliothèque de composants ni de graphiques. En production, l'API sert le résultat de `npm run build`.
 
-Currently, two official plugins are available:
+```bash
+npm ci
+npm run dev     # http://localhost:5173 ; HIDS_API=http://… pour viser une autre API
+npm test        # hash, catalogue, export CSV, scénarios
+npm run lint
+```
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+- `components/Print.jsx` dessine un hash comme une empreinte digitale. Deux hash égaux donnent le même dessin.
+- `context/DataProvider.jsx` relit l'état toutes les 10 secondes et annonce les nouvelles alertes.
+- `lib/scenarios.js` contient les attaques de la page « Comprendre » : du texte comparé, rien n'est exécuté.
+- `styles.css` : bleu pour ce qui fait foi, rouge pour ce qui a été altéré. Les thèmes clair et sombre partagent ses variables.
 
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+La session tient dans un cookie `HttpOnly`. L'interface et l'API doivent donc avoir la même origine ; Vite s'en charge en développement.

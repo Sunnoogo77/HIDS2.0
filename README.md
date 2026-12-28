@@ -112,6 +112,9 @@ logs/          hids.log, events.jsonl, archive/
 
 Réglages : voir [`.env.example`](.env.example) et `backend/app/core/config.py`.
 
+Sans Docker, l'API sert aussi l'interface compilée : `cd hids-web && npm ci && npm run build`,
+puis lancez-la avec `HIDS_WEB_DIR=../hids-web/dist`.
+
 ## Tests
 
 ```bash
@@ -125,8 +128,8 @@ cd backend && pip install -r requirements-dev.txt && python -m pytest
 ```bash
 cd hids-web
 npm ci
-VITE_API_BASE=http://localhost:8000/api npm run dev
-# http://localhost:5173
+npm run dev        # http://localhost:5173, relié à l'API de http://127.0.0.1:8000 (HIDS_API pour une autre)
+npm test && npm run lint
 ```
 
 ---

@@ -33,13 +33,14 @@ def test_reader_cannot_act(http, reader, method, path, body):
 
 def test_every_route_needs_a_token(http):
     """Sauf la connexion, la sonde publique et l'inscription d'un agent, qui a son propre jeton."""
-    public = {"/api/status", "/api/auth/login", "/api/agent/enroll"}
+    public = {("/api/status", "GET"), ("/api/auth/login", "POST"), ("/api/auth/session", "POST"),
+              ("/api/agent/enroll", "POST")}
     paths = _paths(http.app)
     assert len(paths) > 30
     for path, methods in paths:
-        if path in public:
-            continue
         for method in methods - {"HEAD", "OPTIONS"}:
+            if (path, method) in public:
+                continue
             url = path.replace("{item_id}", "1").replace("{user_id}", "1").replace("{kind}", "file")
             assert http.request(method, url).status_code == 401, (method, path)
 
@@ -168,3 +169,48 @@ def test_files_are_not_world_readable(http, home):
     for path in [*(home / "data").iterdir(), *(home / "logs").glob("*.*")]:
         assert not path.stat().st_mode & 0o007, path
     assert not (home / "data" / "audit.key").stat().st_mode & 0o077
+
+
+@pytest.fixture()
+def browser(http):
+    """Client qui a ouvert une session comme le fait l'interface."""
+    from fastapi.testclient import TestClient
+    client = TestClient(http.app)
+    response = client.post("/api/auth/session", data={"username": "root-admin", "password": PASSWORD})
+    assert response.status_code == 200
+    client.opened = response
+    return client
+
+
+def test_session_cookie_hides_the_token(browser):
+    cookie = browser.opened.headers["set-cookie"].lower()
+    assert "httponly" in cookie and "samesite=strict" in cookie and "secure" not in cookie
+    assert "access_token" not in browser.opened.text
+    assert browser.get("/api/users/me").json()["username"] == "root-admin"
+
+
+def test_session_cookie_is_secure_behind_https(http):
+    response = http.post("/api/auth/session", data={"username": "reader", "password": PASSWORD},
+                         headers={"X-Forwarded-Proto": "https"})
+    http.cookies.clear()
+    assert "secure" in response.headers["set-cookie"].lower()
+
+
+def test_session_cookie_alone_cannot_act(browser):
+    """Une page tierce fait partir le cookie, pas l'en-tête."""
+    assert browser.post("/api/engine/ip/pause-all").status_code == 401
+    assert browser.post("/api/engine/ip/pause-all", headers={"X-HIDS-Request": "1"}).status_code == 200
+
+
+def test_session_ends(browser):
+    assert browser.delete("/api/auth/session", headers={"X-HIDS-Request": "1"}).status_code == 204
+    assert browser.get("/api/users/me").status_code == 401
+
+
+def test_session_cookie_opens_the_websocket(browser):
+    from starlette.websockets import WebSocketDisconnect
+    with browser.websocket_connect("/ws/network") as ws:
+        assert "engine_running" in ws.receive_json()
+    with pytest.raises(WebSocketDisconnect):
+        with browser.websocket_connect("/ws/network", headers={"origin": "https://ailleurs.example"}) as ws:
+            ws.receive_json()
