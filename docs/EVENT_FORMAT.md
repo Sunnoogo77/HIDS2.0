@@ -1,6 +1,6 @@
 # Format d'événement `hids.event/1`
 
-Un seul format pour le moteur, les futurs agents, l'export vers un SIEM et les
+Un seul format pour le moteur, les agents, l'export vers un SIEM et les
 interfaces. La définition exécutable est `backend/app/events/schema.py`.
 
 Où le lire :
@@ -42,7 +42,10 @@ Où le lire :
 | Champ | Sens |
 | --- | --- |
 | `id` | Identifiant unique. À utiliser pour écarter les doublons. |
-| `host.id`, `seq` | Machine et position dans son journal. Le couple est unique ; un trou dans `seq` signale une perte. |
+| `host` | Machine concernée. |
+| `collector` | Serveur central dont le journal contient l'événement. Absent si c'est `host`. |
+| `seq` | Position dans le journal du collecteur (ou de `host`). Un trou signale une perte. |
+| `observed_at` | Heure du relevé par l'agent, qui a pu l'envoyer plus tard. `time` est l'heure d'inscription au journal. |
 | `category` | `file`, `folder`, `ip`, `engine`, `auth`, `audit` |
 | `severity` | `info`, `low`, `medium`, `high`, `critical`. À partir de `medium`, c'est une alerte. |
 | `original` | Première empreinte jamais relevée. Elle ne change jamais. |
@@ -61,9 +64,9 @@ Les champs sans valeur sont omis.
 | --- | --- |
 | `file`, `folder` | `baseline_created`, `modified`, `created`, `deleted`, `restored`, `rewritten`, `baseline_accepted`, `scan_failed` |
 | `ip` | `connected`, `disconnected`, `scan_failed` |
-| `engine` | `started`, `started_after_gap`, `stopped` |
-| `auth` | `login_failed`, `login_blocked` |
-| `audit` | `monitoring_added`, `monitoring_removed`, `status_changed`, `frequency_changed`, `user_created`, `user_updated`, `user_deleted`, `password_changed`, `events_archived`, `tampering_detected` |
+| `engine` | `started`, `started_after_gap`, `stopped`, `heartbeat`, `export_changed`, `export_failed`, `export_restored`, `export_refused`, `export_lost`, `export_test`, `agent_enrolled`, `agent_started`, `agent_stopped`, `agent_offline`, `agent_online`, `agent_reports_lost`, `agent_conflict`, `agent_flooding`, `agent_report_rejected` |
+| `auth` | `login_failed`, `login_blocked`, `agent_refused` |
+| `audit` | `monitoring_added`, `monitoring_removed`, `status_changed`, `frequency_changed`, `user_created`, `user_updated`, `user_deleted`, `password_changed`, `events_archived`, `tampering_detected`, `enrollment_created`, `enrollment_cancelled`, `agent_renamed`, `agent_revoked` |
 
 ## Règles d'évolution
 
@@ -71,16 +74,8 @@ Les champs sans valeur sont omis.
 - Renommer, retirer ou changer le sens d'un champ donne `hids.event/2`.
 - Pour réagir à un événement, se fier à `category`, `action` et `severity`, jamais au texte de `message`.
 
-## Correspondance proposée avec Elastic Common Schema
+## Autres formats
 
-À confirmer dans le chantier d'export.
-
-| `hids.event/1` | ECS |
-| --- | --- |
-| `time` | `@timestamp` |
-| `id`, `seq`, `action` | `event.id`, `event.sequence`, `event.action` |
-| `host.id`, `host.name` | `host.id`, `host.name` |
-| `target.path` | `file.path` |
-| `observed.hash` (fichier) | `file.hash.sha256` |
-| `actor.name`, `actor.ip` | `user.name`, `source.ip` |
-| `techniques[].id` | `threat.technique.id` |
+L'export traduit cet événement en ECS, CEF ou LEEF : voir [SIEM.md](SIEM.md). La
+correspondance exacte est dans `backend/app/export/formats.py`. En ECS, ce qui n'a pas
+d'équivalent est rangé sous `hids.*`, dont `hids.seq` et `hids.chain`.

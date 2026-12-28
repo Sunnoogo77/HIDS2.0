@@ -7,10 +7,13 @@ from app.core import scheduler
 from app.core.clock import iso, utcnow
 from app.core.logging import logger
 from app.db.migrations import migrate
-from app.db.models import EngineState, MonitoredFile, MonitoredFolder, MonitoredIP
+from app.db.models import Agent, EngineState, MonitoredFile, MonitoredFolder, MonitoredIP
 from app.db.session import read_tx, write_tx
 from app.events import store
+from app.export import config as export_config
+from app.export import delivery
 from app.integrity import audit, hostfs, scanner
+from app.services import agent_service
 from app.services.ip_monitor import scan_ip
 
 HEARTBEAT_SECONDS = 60
@@ -29,10 +32,27 @@ def run_scan(kind: str, item_id: int) -> None:
 
 def schedule(kind: str, item, now: bool = False) -> None:
     """Aligne la planification sur l'état de l'élément. `now` : analyser sans attendre."""
+    if getattr(item, "agent_id", ""):
+        # L'agent planifie lui-même, d'après ce que lui répond `agent_service.sync`.
+        if now:
+            request_scan(kind, item.id)
+        return
     if item.status == "active" and not getattr(item, "deleted_at", None):
         scheduler.schedule_item(kind, item.id, item.frequency.value, None if now else item.last_scan, run_scan)
     else:
         scheduler.unschedule_item(kind, item.id)
+
+
+def request_scan(kind: str, item_id: int) -> None:
+    """Demande une analyse à l'agent, qui la verra à son prochain échange."""
+    with write_tx() as db:
+        db.get(MODELS[kind], item_id).scan_request += 1
+
+
+def _local(model):
+    """Éléments actifs que ce serveur analyse lui-même."""
+    query = select(model).where(model.status == "active")
+    return query if model is MonitoredIP else query.where(model.agent_id == "", model.deleted_at.is_(None))
 
 
 def heartbeat() -> None:
@@ -63,16 +83,20 @@ def _announce_start() -> bool:
 
 def start() -> None:
     hostfs.check_ready()
+    # Lu en premier : mieux vaut ne pas démarrer que croire à tort que le journal est copié.
+    exports = export_config.load()
     migrate()
     interrupted = _announce_start()
     sch = scheduler.get_scheduler()
     with read_tx() as db:
         for kind, model in MODELS.items():
-            for item in db.scalars(select(model).where(model.status == "active")):
+            for item in db.scalars(_local(model)):
                 schedule(kind, item, now=interrupted)
     scheduler.schedule_system("heartbeat", HEARTBEAT_SECONDS, heartbeat)
     scheduler.schedule_system("retention", 3600, store.prune)
     scheduler.schedule_system("audit", 86400, audit.daily_check, now=True)
+    agent_service.start()
+    delivery.start(exports, health)
     sch.start()
     logger.info("Moteur démarré, %d élément(s) planifié(s)", scheduler.count_jobs()["total"])
 
@@ -83,6 +107,7 @@ def stop() -> None:
         state = db.get(EngineState, 1)
         state.heartbeat, state.clean_stop = utcnow(), True
         store.append(db, category="engine", action="stopped", severity="low", message="Surveillance arrêtée")
+    delivery.stop()
 
 
 def health() -> dict:
@@ -92,9 +117,7 @@ def health() -> dict:
     with read_tx() as db:
         state = db.get(EngineState, 1)
         for kind, model in MODELS.items():
-            for item in db.scalars(select(model).where(model.status == "active")):
-                if getattr(item, "deleted_at", None):
-                    continue
+            for item in db.scalars(_local(model)):
                 period = timedelta(seconds=scheduler.FREQ_SECONDS[item.frequency.value])
                 name = {"kind": kind, "id": item.id, "target": getattr(item, "path", None) or item.ip}
                 if now - (item.last_scan or item.created_at) > 2 * period:
@@ -107,4 +130,8 @@ def health() -> dict:
             "scheduler_running": bool(scheduler.get_scheduler().running),
             "heartbeat": iso(state.heartbeat), "host_id": state.host_id, "host_name": store.HOST_NAME,
             "overdue": overdue, "failing": failing,
+            # À part : un SIEM en panne n'empêche pas de surveiller.
+            "export_failing": [d["name"] for d in delivery.status() if not d["ok"]],
+            # À part aussi : la panne est sur l'autre machine.
+            "agents_offline": list(db.scalars(select(Agent.name).where(Agent.offline, Agent.revoked_at.is_(None)))),
         }

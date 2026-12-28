@@ -1,0 +1,34 @@
+# Agent en conteneur, sur une machine à surveiller. Voir docs/AGENTS.md.
+#   HIDS_SERVER=https://hids.exemple.fr HIDS_ENROLL_TOKEN=… docker compose -f docker-compose.agent.yml up -d
+name: hids-agent
+services:
+  agent:
+    image: "${HIDS_IMAGE:-hids-web}"
+    command: [agent]
+    environment:
+      HIDS_SERVER: "${HIDS_SERVER:-}"
+      # Ne sert qu'au premier démarrage.
+      HIDS_ENROLL_TOKEN: "${HIDS_ENROLL_TOKEN:-}"
+      # Certificat d'une autorité interne, à placer dans ./agent-data : /app/data/<fichier>
+      HIDS_CA_FILE: "${HIDS_CA_FILE:-}"
+      HIDS_ALLOW_PLAINTEXT: "${HIDS_ALLOW_PLAINTEXT:-0}"
+      HIDS_HOST_NAME: "${HIDS_HOST_NAME:-}"
+    volumes:
+      - "${HIDS_HOST_PATH:-/}:/host:ro,${HIDS_HOST_PROPAGATION:-rslave}"
+      - ./agent-data:/app/data
+    tmpfs:
+      - /tmp
+      - /app/logs
+    healthcheck:
+      test: [CMD, hids, agent, status]
+      interval: 60s
+      start_period: 60s
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH, CHOWN, SETUID, SETGID] # comme docker-compose.yml
+    security_opt:
+      - no-new-privileges:true
+      - label=disable
+    userns_mode: host
+    stop_grace_period: 15s
+    restart: unless-stopped

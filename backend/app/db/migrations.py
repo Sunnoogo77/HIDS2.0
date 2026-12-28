@@ -7,7 +7,8 @@ import os
 import secrets
 import uuid
 
-from sqlalchemy import inspect, text
+from sqlalchemy import MetaData, inspect, text
+from sqlalchemy.schema import CreateTable
 
 from app.core.logging import logger
 from app.db import models
@@ -63,6 +64,29 @@ def _import_legacy_hashes(db) -> None:
             logger.info("Migration : %d empreinte(s) 2.0 conservée(s) (%s)", len(rows), kind)
 
 
+def _allow_same_path_on_several_hosts(conn) -> None:
+    """Jusqu'à la 2.1, un chemin était unique. SQLite impose de recopier la table."""
+    for model in (models.MonitoredFile, models.MonitoredFolder):
+        table = model.__table__
+        unique = [i["column_names"] for i in inspect(conn).get_unique_constraints(table.name)]
+        unique += [i["column_names"] for i in inspect(conn).get_indexes(table.name) if i["unique"]]
+        if ["path"] not in unique:
+            continue
+        columns = ", ".join(f'"{c.name}"' for c in table.columns)
+        copy = table.to_metadata(MetaData(), name=f"{table.name}_new")
+        conn.execute(CreateTable(copy))
+        conn.execute(text(f"INSERT INTO {copy.name} ({columns}) SELECT {columns} FROM {table.name}"))
+        conn.execute(text(f"DROP TABLE {table.name}"))
+        conn.execute(text(f"ALTER TABLE {copy.name} RENAME TO {table.name}"))
+        logger.info("Migration : %s accepte plusieurs machines", table.name)
+
+
+def _add_missing_indexes(conn) -> None:
+    for table in Base.metadata.sorted_tables:
+        for index in table.indexes:
+            index.create(conn, checkfirst=True)
+
+
 def migrate() -> None:
     if url.database and os.path.exists(url.database):
         os.chmod(url.database, 0o640)  # une base 2.0 était lisible par tous
@@ -78,3 +102,6 @@ def migrate() -> None:
         for user in db.query(models.User).filter(models.User.session_key == ""):
             user.session_key = secrets.token_hex(16)
         _import_legacy_hashes(db)
+        db.flush()
+        _allow_same_path_on_several_hosts(conn)
+        _add_missing_indexes(conn)

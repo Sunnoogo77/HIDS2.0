@@ -8,6 +8,8 @@ Un manifeste associe à chaque chemin relatif ("." pour la racine) une entrée :
 `ct`, `mt` et `i` (dates et inode) sont relevés mais n'entrent pas dans la
 signature : ils servent à repérer une écriture qui a remis le contenu d'origine.
 """
+from __future__ import annotations  # l'agent tourne aussi avec Python 3.9
+
 import errno
 import hashlib
 import json
@@ -220,12 +222,17 @@ def signed(entry: dict) -> dict:
     return {k: v for k, v in entry.items() if k not in OBSERVED_ONLY}
 
 
-def signature(manifest: Manifest) -> str:
+def state(manifest: Manifest) -> str:
+    """Empreinte du relevé entier, dates et inodes compris : l'agent n'envoie que ce qui a bougé."""
     digest = hashlib.sha256()
     for path in sorted(manifest):
-        line = canonical([path, signed(manifest[path])])
+        line = canonical([path, manifest[path]])
         digest.update(len(line).to_bytes(8, "big") + line)
     return digest.hexdigest()
+
+
+def signature(manifest: Manifest) -> str:
+    return state({path: signed(entry) for path, entry in manifest.items()})
 
 
 def content_hash(manifest: Manifest) -> str | None:

@@ -23,7 +23,9 @@ class Host(BaseModel):
 
 
 class Agent(BaseModel):
-    name: str = "hids-web"
+    """Programme qui a fait le relevé."""
+
+    name: Literal["hids-web", "hids-agent"] = "hids-web"
     version: str
 
 
@@ -67,12 +69,17 @@ class Event(BaseModel):
     id: str
     seq: int
     time: str
+    # Machine concernée.
     host: Host
+    # Serveur dont le journal contient l'événement, si ce n'est pas `host`.
+    collector: Host | None = None
     agent: Agent
     category: Category
     action: str
     severity: Severity
     message: str
+    # Heure du relevé sur la machine distante, qui a pu l'envoyer bien plus tard.
+    observed_at: str | None = None
     target: Target | None = None
     original: Digest | None = None
     reference: Digest | None = None

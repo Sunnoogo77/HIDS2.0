@@ -71,7 +71,9 @@ class _Integrity(_Scheduled):
     servent qu'à l'affichage et ne sont jamais utilisées pour comparer.
     """
 
-    path = Column(String, unique=True, nullable=False)
+    # Agent qui surveille ce chemin. "" : la machine où tourne le serveur.
+    agent_id = Column(String, nullable=False, default="", server_default="")
+    path = Column(String, nullable=False)
     # pending | ok | changed | missing | error
     integrity = Column(String, nullable=False, default="pending", server_default="pending")
     original_hash = Column(String)
@@ -85,14 +87,19 @@ class _Integrity(_Scheduled):
     changed_at = Column(UTCDateTime)
     last_error = Column(String)
     deleted_at = Column(UTCDateTime)
+    # Agents seulement : dernier relevé reçu (fingerprint.state) et demandes d'analyse.
+    agent_state = Column(String)
+    scan_request = Column(Integer, nullable=False, default=0, server_default="0")
 
 
 class MonitoredFile(_Integrity, Base):
     __tablename__ = "monitored_files"
+    __table_args__ = (UniqueConstraint("agent_id", "path"),)
 
 
 class MonitoredFolder(_Integrity, Base):
     __tablename__ = "monitored_folders"
+    __table_args__ = (UniqueConstraint("agent_id", "path"),)
 
 
 class MonitoredIP(_Scheduled, Base):
@@ -143,6 +150,8 @@ class EventRow(Base):
     severity = Column(Integer, nullable=False, index=True)
     kind = Column(String, index=True)
     item_id = Column(Integer, index=True)
+    # Machine concernée. "" : celle du serveur.
+    agent_id = Column(String, nullable=False, default="", server_default="", index=True)
     # Texte exact qui a été scellé. Les colonnes ci-dessus n'en sont que l'index.
     body = Column(Text, nullable=False)
     prev_mac = Column(String, nullable=False)
@@ -164,3 +173,69 @@ class EngineState(Base):
     seal = Column(String, nullable=False, default="")
     heartbeat = Column(UTCDateTime)
     clean_stop = Column(Boolean, nullable=False, default=True)
+
+
+class ExportState(Base):
+    """Avancement de l'export vers une destination : voir app/export/delivery.py."""
+
+    __tablename__ = "export_state"
+
+    name = Column(String, primary_key=True)
+    target = Column(String, nullable=False)
+    # active | removed
+    status = Column(String, nullable=False)
+    # Numéro du dernier événement livré.
+    cursor = Column(Integer, nullable=False)
+    sent = Column(Integer, nullable=False)
+    refused = Column(Integer, nullable=False)
+    # Effacés par la rétention avant d'avoir pu partir.
+    lost = Column(Integer, nullable=False)
+    last_success = Column(UTCDateTime)
+    last_error = Column(String)
+    failing_since = Column(UTCDateTime)
+    alerted = Column(Boolean, nullable=False)
+
+
+class Agent(Base):
+    """Machine surveillée à distance : voir app/services/agent_service.py."""
+
+    __tablename__ = "agents"
+
+    # Sert aussi de `host.id` dans les événements.
+    id = Column(String, primary_key=True)
+    name = Column(String, nullable=False)
+    # SHA-256 du secret de l'agent. Vide : révoqué.
+    key_hash = Column(String, nullable=False)
+    windows = Column(Boolean, nullable=False, default=False)
+    os = Column(String, nullable=False, default="")
+    version = Column(String, nullable=False, default="")
+    address = Column(String)
+    enrolled_at = Column(UTCDateTime, nullable=False)
+    enrolled_by = Column(String, nullable=False)
+    revoked_at = Column(UTCDateTime)
+    last_seen = Column(UTCDateTime)
+    # L'agent change ce numéro à chaque démarrage.
+    session = Column(String)
+    realtime = Column(Boolean, nullable=False, default=False)
+    pending = Column(Integer, nullable=False, default=0)
+    clock_skew = Column(Integer, nullable=False, default=0)
+    # Numéro et empreinte du dernier relevé accepté.
+    last_seq = Column(Integer, nullable=False, default=0)
+    last_digest = Column(String, nullable=False, default="")
+    lost = Column(Integer, nullable=False, default=0)
+    offline = Column(Boolean, nullable=False, default=False)
+
+
+class Enrollment(Base):
+    """Invitation à usage unique. Seule l'empreinte du jeton est gardée."""
+
+    __tablename__ = "enrollments"
+
+    id = Column(Integer, primary_key=True)
+    token_hash = Column(String, unique=True, nullable=False)
+    name = Column(String)
+    # Machine déjà connue à réinstaller, qui garde ses références.
+    agent_id = Column(String)
+    created_by = Column(String, nullable=False)
+    created_at = Column(UTCDateTime, nullable=False)
+    expires_at = Column(UTCDateTime, nullable=False)

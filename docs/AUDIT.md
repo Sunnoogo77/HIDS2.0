@@ -51,6 +51,7 @@ connecter.
 | A-07 | Élevée | Planificateur stocké en `pickle` : écrire `jobs.db` revenait à exécuter du code. | Lecture du code | Planification en mémoire |
 | A-08 | Moyenne | `/api/users/me` cassé (422), et un compte `x@local` rendait la liste des comptes illisible (500). | Reproduit | Corrigé |
 | A-09 | Moyenne | `/api/status` renvoyait « OK » et des données inventées. | Reproduit | État réel |
+| A-10 | Moyenne | Jeton de session dans le `localStorage`, lisible par tout script de la page. | Lecture du code | Cookie `HttpOnly`, `SameSite=Strict` ; en-tête exigé pour agir |
 
 ## Projet
 
@@ -65,10 +66,9 @@ connecter.
 
 | Limite | Pourquoi | Où la traiter |
 | --- | --- | --- |
-| Un attaquant root sur la machine peut lire la clé, tout réécrire et resceller. | Un HIDS local ne peut pas s'en protéger seul. | Agents et export : une copie hors de la machine |
+| Un attaquant root sur la machine peut lire la clé, tout réécrire et resceller. | Un HIDS local ne peut pas s'en protéger seul. | Machine surveillée par un [agent](AGENTS.md) : traité, références et journal sont ailleurs. Serveur : traité si un [export](SIEM.md) est configuré, `verify --copy` compare le journal à la copie du SIEM |
 | Restaurer une ancienne copie complète de la base ne se voit pas. | Même raison. | Idem |
 | Dans Docker, prendre le contrôle du HIDS permet de lire tous les fichiers de la machine, sans pouvoir y écrire. | Tout surveiller demande de tout lire. | [DOCKER.md](DOCKER.md) |
 | Un noyau compromis peut mentir sur le contenu des fichiers. | Limite de tout outil en espace utilisateur. | À expliquer aux étudiants |
-| Une modification entre deux analyses est vue après coup, une minute au mieux. | Analyse périodique. | Agent : inotify ou fanotify |
-| Le jeton reste dans le `localStorage` du navigateur. | Le changer touche toute l'interface. | Refonte de l'interface |
+| Une modification entre deux analyses est vue après coup, une minute au mieux. | Analyse périodique sur la machine du serveur. | [Agent](AGENTS.md) : environ une seconde sous Linux |
 | Pas de double authentification ; TLS par un proxy (fourni pour Docker). | Hors périmètre. | [DOCKER.md](DOCKER.md) |

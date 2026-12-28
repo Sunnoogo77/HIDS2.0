@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 
 from app.core.config import settings
-from app.core.security import user_from_token
+from app.core.security import COOKIE, user_from_token
 from app.services.network_streamer import ConnectionStreamer, clamp_interval_ms
 
 router = APIRouter()
@@ -25,7 +25,7 @@ def _origin_allowed(websocket: WebSocket) -> bool:
 
 @router.websocket("/ws/network")
 async def ws_network(websocket: WebSocket, interval_ms: int = Query(500)):
-    """Le jeton arrive dans le premier message, `{"token": "…"}`.
+    """Le jeton vient du cookie de session, sinon du premier message, `{"token": "…"}`.
 
     Dans l'URL, il finissait dans les journaux du serveur et des proxys.
     """
@@ -33,9 +33,11 @@ async def ws_network(websocket: WebSocket, interval_ms: int = Query(500)):
         await websocket.close(code=1008)
         return
     await websocket.accept()
+    token = websocket.cookies.get(COOKIE)
     try:
-        first = json.loads(await asyncio.wait_for(websocket.receive_text(), AUTH_TIMEOUT))
-        token = first.get("token") if isinstance(first, dict) else None
+        if token is None:
+            first = json.loads(await asyncio.wait_for(websocket.receive_text(), AUTH_TIMEOUT))
+            token = first.get("token") if isinstance(first, dict) else None
     except (asyncio.TimeoutError, ValueError, KeyError):
         token = None
     except WebSocketDisconnect:
