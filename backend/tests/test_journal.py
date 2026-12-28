@@ -146,3 +146,12 @@ def test_read_after_a_position(http, admin):
     add(3)
     items = http.get(f"/api/events?after={first.seq}&limit=2", headers=admin).json()["items"]
     assert [e["seq"] for e in items] == [first.seq + 1, first.seq + 2]
+
+
+def test_activity_counts_every_event(http, admin):
+    before = sum(i["count"] for i in http.get("/api/events/activity", headers=admin).json()["items"])
+    store.emit(category="engine", action="heartbeat", severity="critical", message="essai")
+    items = http.get("/api/events/activity?days=1", headers=admin).json()["items"]
+    assert any(i["severity"] == "critical" and i["hour"].endswith(":00:00Z") for i in items)
+    after = sum(i["count"] for i in http.get("/api/events/activity", headers=admin).json()["items"])
+    assert after == before + 1

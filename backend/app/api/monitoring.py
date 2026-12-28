@@ -80,7 +80,7 @@ def _add_integrity_routes(plural: str, kind: str) -> None:
             if item is None or item.deleted_at:
                 raise HTTPException(404, "Élément introuvable")
             result = {"integrity": item.integrity, "signature": item.observed_signature,
-                      "sensitive": sensitive.explain(item.path), "changes": [], "changes_total": 0}
+                      "sensitive": sensitive.explain(item.path) or sensitive.explain(f"{item.path}/"), "changes": [], "changes_total": 0}
             if not item.observed_manifest or not item.reference_version:
                 return result
             try:

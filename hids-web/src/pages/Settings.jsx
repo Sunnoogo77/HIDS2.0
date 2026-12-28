@@ -1,604 +1,162 @@
-// Fichier : src/pages/Settings.jsx
-
-import { useEffect, useMemo, useState } from "react";
-import { useAuth } from "../context/AuthProvider";
+import { useCallback, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { KeyRound, Pause, Play, ShieldCheck, Square, Trash2, UserPlus } from "lucide-react";
+import { Confirm, Dialog, Empty, Field, Head, Loading, Problem, Segments } from "../components/ui";
+import { useData } from "../context/data";
+import { useSession } from "../context/session";
+import { useToast } from "../context/toast";
 import { api } from "../lib/api";
-import { Pencil, Trash2, Check, X, Play, Pause, Square } from "lucide-react";
+import { ago, count, number, when } from "../lib/format";
+import { useAction, useLoad, useTitle } from "../lib/hooks";
 
-/* ---------- UI helpers ---------- */
-const Badge = ({ children, tone = "muted" }) => {
-    const map = {
-        ok: "bg-emerald-500/20 text-emerald-300",
-        warn: "bg-amber-500/20 text-amber-300",
-        danger: "bg-red-500/20 text-red-300",
-        muted: "bg-white/5 text-muted",
-        info: "bg-sky-500/20 text-sky-300",
-        role: "bg-purple-500/20 text-purple-300",
-    };
-    return (
-        <span className={`px-2 py-0.5 rounded-full text-xs border border-white/10 ${map[tone]}`}>
-        {children}
-        </span>
-    );
-};
+const TABS = [["moteur", "Moteur"], ["preuves", "Preuves"], ["export", "Export SIEM"], ["comptes", "Comptes"]];
+const SCOPES = [["file", "Fichiers"], ["folder", "Dossiers"], ["ip", "Adresses IP"]];
+const MODE = { running: "En marche", paused: "En pause", stopped: "Arrêté" };
+const MIN_PASSWORD = 12;
 
-const IconButton = ({ title, onClick, children, disabled=false }) => (
-    <button
-        className="p-2 rounded-md border border-white/10 bg-panel2 hover:bg-panel transition disabled:opacity-50 disabled:cursor-not-allowed"
-        title={title}
-        aria-label={title}
-        onClick={onClick}
-        disabled={disabled}
-    >
-        {children}
-    </button>
-);
+function Engine({ isAdmin }) {
+  const { health, reload: reloadAll } = useData();
+  const { data, error, reload } = useLoad(api.engineState, 10_000);
+  const [stopping, setStopping] = useState(null);
+  const act = useAction(async (scope, action) => { await api.engine(scope, action); setStopping(null); reload(); reloadAll(); });
+  if (!data) return error ? <Problem error={error} retry={reload} /> : <Loading />;
+  const label = (scope) => SCOPES.find(([k]) => k === scope)?.[1].toLowerCase();
+  return (
+    <>
+      <section>
+        <h2>{health?.ok ? "Le moteur surveille normalement" : "La surveillance est incomplète"}</h2>
+        <p className="muted">Dernier signe de vie {ago(health?.heartbeat)}.</p>
+        {health && !health.ok && <ul className="rows">
+          {health.failing.map((i) => <li key={`f${i.kind}${i.id}`}><div><code>{i.target}</code><small>{i.error}</small></div></li>)}
+          {health.overdue.map((i) => <li key={`r${i.kind}${i.id}`}><div><code>{i.target}</code><small>Analyse en retard</small></div></li>)}
+        </ul>}
+      </section>
+      <section>
+        <h2>Commandes groupées</h2>
+        <p className="muted">Suspendre garde toutes les références : ce qui change pendant l'arrêt est signalé à la reprise.</p>
+        <ul className="rows">
+          {SCOPES.map(([scope, name]) => {
+            const s = data[scope];
+            return (
+              <li key={scope}><div><strong>{name}</strong><small>{s.total ? `${MODE[s.mode]}, ${number(s.active)} sur ${number(s.total)}` : "Rien à surveiller"}</small></div>
+                {isAdmin && s.total > 0 && <span className="actions">
+                  {s.active < s.total && <button disabled={act.busy} onClick={() => act.run(scope, "resume")}><Play size={16} />Reprendre</button>}
+                  {s.active > 0 && <button disabled={act.busy} onClick={() => setStopping([scope, "pause"])}><Pause size={16} />Suspendre</button>}
+                  {s.stopped < s.total && <button disabled={act.busy} onClick={() => setStopping([scope, "stop"])}><Square size={16} />Arrêter</button>}</span>}</li>
+            );
+          })}
+        </ul>
+        {act.error && !stopping && <Problem error={act.error} />}
+      </section>
+      {stopping && <Confirm title={`${stopping[1] === "pause" ? "Suspendre" : "Arrêter"} la surveillance : ${label(stopping[0])} ?`} action={stopping[1] === "pause" ? "Suspendre" : "Arrêter"}
+        onClose={() => setStopping(null)} onConfirm={() => act.run(...stopping)} busy={act.busy} error={act.error}>
+        <p>Plus aucune alerte ne sera émise pour ces éléments jusqu'à la reprise. L'action est inscrite au journal à votre nom.</p></Confirm>}
+    </>
+  );
+}
 
-/* ---------- Modal: Add / Edit password ---------- */
-function UserModal({ open, mode, user, isSelf, onClose, onSave, disabled }) {
-    const [username, setUsername] = useState(user?.username || "");
-    const [email, setEmail] = useState(user?.email || "");
-    const [isAdmin, setIsAdmin] = useState(!!user?.is_admin);
-    const [password, setPassword] = useState("");
-    const [confirm, setConfirm] = useState("");
-    const [current, setCurrent] = useState("");
+function Proofs() {
+  const [result, setResult] = useState(null);
+  const { run, busy, error } = useAction(async () => setResult(await api.verify()));
+  return (
+    <section>
+      <h2>Le journal et les références sont-ils intacts ?</h2>
+      <p>Chaque événement porte un sceau calculé avec celui du précédent. Modifier ou retirer une seule ligne, même directement dans la base, casse la chaîne. Le contrôle est fait chaque jour ; vous pouvez le relancer ici.</p>
+      <button className="primary" disabled={busy} onClick={run}><ShieldCheck size={18} />{busy ? "Vérification…" : "Vérifier maintenant"}</button>
+      {error && <Problem error={error} />}
+      {result?.ok && <div className="note"><ShieldCheck size={18} /><p><strong>Tout est intact.</strong> {count(result.journal.checked, "événement vérifié", "événements vérifiés")} et {count(result.baselines.checked, "référence vérifiée", "références vérifiées")}.</p></div>}
+      {result && !result.ok && <Problem error={`Falsification détectée : ${[result.journal.error, ...result.baselines.errors].filter(Boolean).join(" ; ")}`} />}
+      <p className="muted">Limite connue : un attaquant devenu root sur ce serveur peut lire la clé et refaire les sceaux. L'export vers un SIEM garde une copie hors de sa portée.</p>
+    </section>
+  );
+}
 
-    useEffect(() => {
-        if (open) {
-        setUsername(user?.username || "");
-        setEmail(user?.email || "");
-        setIsAdmin(!!user?.is_admin);
-        setPassword("");
-        setConfirm("");
-        setCurrent("");
-        }
-    }, [open, user]);
+function Exports() {
+  const { data, error, reload } = useLoad(api.exports, 10_000);
+  if (!data) return error ? <Problem error={error} retry={reload} /> : <Loading />;
+  if (!data.destinations.length) return <Empty title="Aucun SIEM n'est relié">L'export se règle dans le fichier <code>data/export.json</code> du serveur, volontairement hors de l'interface : un compte volé ne doit pas pouvoir couper la copie. Le guide est dans <code>docs/SIEM.md</code>.</Empty>;
+  return (
+    <section><h2>Destinations</h2><ul className="rows">{data.destinations.map((d) => (
+      <li key={d.name}><div><strong><span className={`dot ${d.ok ? "online" : "offline"}`} />{d.name}</strong><small>{d.target}</small>{d.last_error && !d.ok && <small className="error-text">{d.last_error}</small>}</div>
+        <small>{count(d.sent, "événement envoyé", "événements envoyés")}<br />{number(d.pending)} en attente{d.refused > 0 && `, ${number(d.refused)} refusés`}{d.lost > 0 && `, ${number(d.lost)} perdus`}<br />{d.ok ? `Dernier envoi ${ago(d.last_success)}` : `En panne depuis ${when(d.failing_since)}`}</small></li>))}</ul></section>
+  );
+}
 
-    if (!open) return null;
+function UserDialog({ user, self, onClose, onDone }) {
+  const [form, setForm] = useState({ username: "", email: "", is_admin: false, password: "", confirm: "", current: "" });
+  const field = (key) => ({ value: form[key], onChange: (e) => setForm({ ...form, [key]: e.target.value }) });
+  const { run, busy, error } = useAction(async () => {
+    if (user) await api.setPassword(user.id, form.password, form.current);
+    else await api.addUser({ username: form.username, email: form.email || `${form.username}@local`, is_admin: form.is_admin, password: form.password });
+    onDone();
+  });
+  const ready = form.password.length >= MIN_PASSWORD && form.password === form.confirm && (user ? !self || form.current : form.username);
+  return (
+    <Dialog title={user ? `Mot de passe de ${user.username}` : "Créer un compte"} onClose={onClose}
+      footer={<><button onClick={onClose}>Annuler</button><button className="primary" form="compte" disabled={!ready || busy}>Enregistrer</button></>}>
+      <form id="compte" className="stack" onSubmit={(e) => { e.preventDefault(); run(); }}>
+        {!user && <><Field label="Nom d'utilisateur"><input autoFocus autoComplete="off" {...field("username")} /></Field>
+          <Field label="Adresse électronique (facultatif)"><input type="email" autoComplete="off" {...field("email")} /></Field>
+          <label className="check"><input type="checkbox" checked={form.is_admin} onChange={(e) => setForm({ ...form, is_admin: e.target.checked })} /><span>Administrateur<small>Peut ajouter, suspendre et valider. Un lecteur ne peut que consulter.</small></span></label></>}
+        {self && <Field label="Mot de passe actuel"><input type="password" autoComplete="current-password" {...field("current")} /></Field>}
+        <Field label="Nouveau mot de passe" hint={`${MIN_PASSWORD} caractères au moins.`}><input type="password" autoComplete="new-password" {...field("password")} /></Field>
+        <Field label="Confirmation" hint={form.confirm && form.confirm !== form.password ? "Les deux mots de passe diffèrent." : ""}><input type="password" autoComplete="new-password" {...field("confirm")} /></Field>
+        {user && <p className="muted">Toutes ses sessions ouvertes seront fermées.</p>}
+        {error && <Problem error={error} />}
+      </form>
+    </Dialog>
+  );
+}
 
-    const canSave =
-        !disabled &&
-        ((mode === "add" && username && email && password && password === confirm) ||
-        (mode === "edit" && password && password === confirm && (!isSelf || current)));
+function Accounts({ user, isAdmin }) {
+  const toast = useToast();
+  const { data, error, reload } = useLoad(useCallback(() => (isAdmin ? api.users() : Promise.resolve([user])), [isAdmin, user]));
+  const [dialog, setDialog] = useState(null);
+  const change = useAction(async (id, values) => { await api.updateUser(id, values); reload(); });
+  const remove = useAction(async () => { await api.removeUser(dialog.user.id); setDialog(null); reload(); });
+  if (!data) return error ? <Problem error={error} retry={reload} /> : <Loading />;
+  return (
+    <section>
+      <header><h2>{isAdmin ? "Comptes" : "Votre compte"}</h2>{isAdmin && <button className="primary" onClick={() => setDialog({ name: "edit" })}><UserPlus size={16} />Créer un compte</button>}</header>
+      {change.error && <Problem error={change.error} />}
+      <ul className="rows">{data.map((u) => {
+        const self = u.id === user.id;
+        return (
+          <li key={u.id}><div><strong>{u.username}{self && " (vous)"}</strong><small>{u.email}{!u.is_active && ", désactivé"}</small></div>
+            <span className="actions">
+              {isAdmin && !self && <>
+                <select aria-label={`Rôle de ${u.username}`} value={String(u.is_admin)} disabled={change.busy} onChange={(e) => change.run(u.id, { is_admin: e.target.value === "true" })}>
+                  <option value="false">Lecteur</option><option value="true">Administrateur</option></select>
+                <button disabled={change.busy} onClick={() => change.run(u.id, { is_active: !u.is_active })}>{u.is_active ? "Désactiver" : "Réactiver"}</button></>}
+              <button className="icon" aria-label={`Changer le mot de passe de ${u.username}`} title="Mot de passe" onClick={() => setDialog({ name: "edit", user: u })}><KeyRound size={16} /></button>
+              {isAdmin && !self && <button className="icon" aria-label={`Supprimer ${u.username}`} title="Supprimer" onClick={() => setDialog({ name: "remove", user: u })}><Trash2 size={16} /></button>}
+            </span></li>
+        );
+      })}</ul>
+      {dialog?.name === "edit" && <UserDialog user={dialog.user} self={dialog.user?.id === user.id} onClose={() => setDialog(null)}
+        onDone={() => { setDialog(null); toast({ title: dialog.user ? "Mot de passe changé" : "Compte créé" }); reload(); }} />}
+      {dialog?.name === "remove" && <Confirm title={`Supprimer ${dialog.user.username} ?`} action="Supprimer" onClose={() => setDialog(null)} onConfirm={remove.run} busy={remove.busy} error={remove.error}>
+        <p>Ce compte ne pourra plus se connecter. Ses actions passées restent au journal.</p></Confirm>}
+    </section>
+  );
+}
 
-    const submit = () => {
-        if (!canSave) return;
-        if (mode === "add") onSave({ username, email, password, is_admin: isAdmin });
-        else onSave({ password, currentPassword: current });
-    };
-
-    return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center">
-        <div className="absolute inset-0 bg-black/60" onClick={onClose} />
-        <div className="relative z-10 w-[460px] rounded-xl bg-panel p-4 border border-white/10 shadow-lg">
-            <div className="text-lg font-medium mb-4">
-            {mode === "add" ? "Add user" : `Change password — ${user?.username}`}
-            </div>
-
-            {disabled && (
-            <div className="mb-3 px-3 py-2 rounded-md bg-red-500/20 text-red-300">
-                Admin required to perform this action.
-            </div>
-            )}
-
-            <div className="grid gap-3">
-            {mode === "add" && (
-                <>
-                <div className="grid gap-1.5">
-                    <label className="text-xs text-muted">Username</label>
-                    <input
-                    className="bg-panel2 border border-white/10 rounded-md px-3 py-2 disabled:opacity-50"
-                    value={username}
-                    onChange={e=>setUsername(e.target.value)}
-                    placeholder="jdoe"
-                    disabled={disabled}
-                    />
-                </div>
-                <div className="grid gap-1.5">
-                    <label className="text-xs text-muted">Email</label>
-                    <input
-                    type="email"
-                    className="bg-panel2 border border-white/10 rounded-md px-3 py-2 disabled:opacity-50"
-                    value={email}
-                    onChange={e=>setEmail(e.target.value)}
-                    placeholder="jdoe@example.com"
-                    disabled={disabled}
-                    />
-                </div>
-                </>
-            )}
-
-            {mode === "edit" && isSelf && (
-                <div className="grid gap-1.5">
-                    <label className="text-xs text-muted">Current password</label>
-                    <input
-                    type="password"
-                    className="bg-panel2 border border-white/10 rounded-md px-3 py-2 disabled:opacity-50"
-                    value={current}
-                    onChange={e=>setCurrent(e.target.value)}
-                    disabled={disabled}
-                    />
-                </div>
-            )}
-            <div className="grid gap-1.5">
-                <label className="text-xs text-muted">New password (12 characters or more)</label>
-                <input
-                type="password"
-                className="bg-panel2 border border-white/10 rounded-md px-3 py-2 disabled:opacity-50"
-                value={password}
-                onChange={e=>setPassword(e.target.value)}
-                placeholder="********"
-                disabled={disabled}
-                />
-            </div>
-            <div className="grid gap-1.5">
-                <label className="text-xs text-muted">Confirm password</label>
-                <div className="relative">
-                <input
-                    type="password"
-                    className={`w-full bg-panel2 border rounded-md px-3 py-2 disabled:opacity-50 ${
-                    password && confirm && password!==confirm ? "border-red-500" : "border-white/10"
-                    }`}
-                    value={confirm}
-                    onChange={e=>setConfirm(e.target.value)}
-                    placeholder="********"
-                    disabled={disabled}
-                />
-                {password && confirm && password===confirm && (
-                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-emerald-400"><Check size={16}/></span>
-                )}
-                {password && confirm && password!==confirm && (
-                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-red-400"><X size={16}/></span>
-                )}
-                </div>
-            </div>
-
-            {mode === "add" && (
-                <label className="inline-flex items-center gap-2 mt-1 select-none">
-                <input type="checkbox" checked={isAdmin} onChange={e=>setIsAdmin(e.target.checked)} disabled={disabled}/>
-                <span>Administrator</span>
-                </label>
-            )}
-            </div>
-
-            <div className="mt-4 flex justify-end gap-2">
-            <button className="px-3 py-1.5 rounded-md bg-panel/50 border border-white/10" onClick={onClose}>Cancel</button>
-            <button className="px-3 py-1.5 rounded-md bg-green-600 hover:bg-green-700 text-white disabled:opacity-50" disabled={!canSave} onClick={submit}>
-                Save
-            </button>
-            </div>
-        </div>
-        </div>
-    );
-    }
-
-/* ---------- Main page ---------- */
 export default function Settings() {
-    const { token, user } = useAuth();
-    const isAdmin = !!user?.is_admin;
-
-    const [tab, setTab] = useState("users"); // users | machines | logs
-
-    /* Users */
-    const [users, setUsers] = useState([]);
-    const [uLoading, setULoading] = useState(false);
-    const [uMsg, setUMsg] = useState(null); // on ne l'utilise plus pour "loaded", seulement pour erreurs
-    const [modal, setModal] = useState({ open:false, mode:"add", user:null });
-
-    // NEW: search, role filter, pagination
-    const [query, setQuery] = useState("");
-    const [roleFilter, setRoleFilter] = useState("all"); // all | admin | standard
-    const [page, setPage] = useState(1);
-    const pageSize = 7;
-
-    const loadUsers = async () => {
-        setULoading(true);
-        setUMsg(null);
-        try {
-        const rows = await api.listUsers(token);
-        setUsers(rows || []);
-        } catch (e) {
-        setUMsg({ type:"error", text: e?.body?.detail || "Failed to load users" });
-        } finally {
-        setULoading(false);
-        }
-    };
-
-    useEffect(() => {
-        if (tab === "users" && isAdmin) {
-        loadUsers();
-        } else if (tab === "users" && !isAdmin) {
-        setUsers([]);
-        setUMsg({ type: "warning", text: "Admin privileges are required to view users." });
-        }
-    }, [tab, isAdmin]); // eslint-disable-line
-
-    // reset pagination quand on change les filtres
-    useEffect(() => { setPage(1); }, [query, roleFilter]);
-
-    // Filtres + pagination (client-side)
-    const filtered = useMemo(() => {
-        const q = query.trim().toLowerCase();
-        return (users || []).filter(u => {
-        const matchesRole =
-            roleFilter === "all" ? true :
-            roleFilter === "admin" ? !!u.is_admin :
-            !u.is_admin;
-
-        const matchesQuery = !q || [u.username, u.email]
-            .some(x => (x || "").toLowerCase().includes(q));
-
-        return matchesRole && matchesQuery;
-        });
-    }, [users, query, roleFilter]);
-
-    const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
-    const currentPage = Math.min(page, pageCount);
-    const start = (currentPage - 1) * pageSize;
-    const visibleUsers = filtered.slice(start, start + pageSize);
-
-    const doAdd = () => setModal({ open:true, mode:"add", user:null });
-    const doEdit = (user) => setModal({ open:true, mode:"edit", user });
-    const doDelete = async (u) => {
-        try { await api.deleteUser(token, u.id); loadUsers(); }
-        catch (e) { setUMsg({ type:"error", text: e?.body?.detail || "Delete failed" }); }
-    };
-    const saveUser = async (payload) => {
-        try {
-        if (modal.mode === "add") { await api.createUser(token, payload); }
-        else { await api.updateUserPassword(token, modal.user.id, payload); }
-        setModal({ open:false, mode:"add", user:null });
-        loadUsers();
-        } catch (e) { setUMsg({ type:"error", text: e?.body?.detail || "Save failed" }); }
-    };
-
-    /* Machines */
-    const [mState, setMState] = useState("stopped"); // running|stopped|loading
-    const [metrics, setMetrics] = useState(null);
-    const refreshMachines = async () => {
-        try {
-        const [state, m] = await Promise.all([api.engineState(token), api.metrics(token)]);
-        setMetrics(m?.monitored || null);
-
-        const aggregates = ["file", "folder", "ip"].map((key) => state?.[key] || {});
-        const totalActive = aggregates.reduce((acc, cur) => acc + (cur.active || 0), 0);
-        const totalPaused = aggregates.reduce((acc, cur) => acc + (cur.paused || 0), 0);
-        const totalStopped = aggregates.reduce((acc, cur) => acc + (cur.stopped || 0), 0);
-
-        // const nextState = totalActive > 0 ? "running" : totalStopped > 0 ? "stopped" : totalPaused > 0 ? "paused" : "stopped";
-        // setMState(nextState);
-        const nextState =
-            totalActive > 0 && totalStopped === 0 && totalPaused === 0
-                ? "running"
-                : totalActive > 0 && (totalStopped > 0 || totalPaused > 0)
-                ? "mixed"
-                : totalPaused > 0
-                ? "paused"
-                : "stopped";
-        setMState(nextState);
-
-        } catch { /* ignore */ }
-    };
-    useEffect(() => { if (tab==="machines") refreshMachines(); }, [tab]); // eslint-disable-line
-
-    const startAll = async () => {
-        setMState("loading");
-        try {
-            await api.startAll(token);
-            // Attendre un peu puis rafraîchir
-            setTimeout(() => {
-                refreshMachines().catch(console.error);
-            }, 1000);
-        } catch (e) {
-            console.error("Erreur startAll:", e);
-            setTimeout(() => {
-                refreshMachines().catch(console.error);
-            }, 500);
-        }
-    };
-
-    const stopAll = async () => {
-        setMState("loading");
-        try {
-            await api.stopAll(token);
-            // Attendre un peu puis rafraîchir
-            setTimeout(() => {
-                refreshMachines().catch(console.error);
-            }, 1000);
-        } catch (e) {
-            console.error("Erreur stopAll:", e);
-            // En cas d'erreur, essayer de rafraîchir quand même
-            setTimeout(() => {
-                refreshMachines().catch(console.error);
-            }, 500);
-        }
-    };
-    /* Journal : contrôle d'intégrité. Il ne s'efface pas depuis l'interface. */
-    const [check, setCheck] = useState(null);
-    const [health, setHealth] = useState(null);
-    const [checking, setChecking] = useState(false);
-    const runCheck = async () => {
-        setChecking(true);
-        try {
-            const [v, h] = await Promise.all([api.verify(token), api.health(token)]);
-            setCheck(v); setHealth(h);
-        } catch (e) { setCheck({ ok: false, message: e.message }); }
-        finally { setChecking(false); }
-    };
-
-    return (
-        <div className="space-y-6">
-            {/* Admin banner */}
-            {user && !isAdmin && (
-                <div className="px-4 py-2 rounded-md bg-amber-500/20 text-amber-300">
-                You are logged in as a non-admin user. All Settings actions are disabled.
-                </div>
-            )}
-
-            <div className="flex items-center justify-between">
-                <div className="flex gap-2">
-                {["users","machines","journal"].map(t => (
-                    <button key={t}
-                    onClick={()=>setTab(t)}
-                    className={`px-3 py-1.5 rounded-md border capitalize ${tab===t ? "bg-panel2 border-white/10" : "bg-panel/50 border-white/5"}`}>
-                    {t}
-                    </button>
-                ))}
-                </div>
-            </div>
-
-            {/* USERS TAB */}
-            {tab==="users" && (
-                <div className="space-y-6"> 
-                    {/* Erreurs uniquement (plus de bannière "X users loaded") */}
-                    {uMsg?.type==="error" && (
-                        <div className="mb-1 px-3 py-2 rounded-md bg-red-500/20 text-red-300">
-                        {uMsg.text}
-                        </div>
-                    )}
-
-                    {/* Barre filtres/recherche */}
-                    <div className="flex flex-wrap gap-2 items-center justify-between card p-3">
-                        <div className="flex gap-2 items-center">
-                        <select
-                            value={roleFilter}
-                            onChange={e=>setRoleFilter(e.target.value)}
-                            className="bg-panel2 border border-white/10 rounded-md px-2 py-1"
-                        >
-                            <option value="all">All users</option>
-                            <option value="admin">Admins</option>
-                            <option value="standard">Standard</option>
-                        </select>
-
-                        <input
-                            value={query}
-                            onChange={e=>setQuery(e.target.value)}
-                            placeholder="Search username or email…"
-                            className="bg-panel2 border border-white/10 rounded-md px-3 py-1.5 w-64"
-                        />
-                        </div>
-
-                        <button
-                        onClick={doAdd}
-                        className="px-3 py-1.5 rounded-md border border-white/10 bg-panel2 hover:bg-panel disabled:opacity-50 disabled:cursor-not-allowed"
-                        disabled={!isAdmin}
-                        title={!isAdmin ? "Admin required" : "Add user"}
-                        >
-                        + Add user
-                        </button>
-                    </div>
-
-                    {/* Table */}
-                    <div className="card rounded-xl overflow-hidden">
-                        <table className="w-full text-sm">
-                            <thead className="bg-white/5 text-muted">
-                                <tr>
-                                <th className="text-left px-4 py-3">Username</th>
-                                <th className="text-left px-4 py-3">Email</th>
-                                <th className="text-left px-4 py-3">Role</th>
-                                <th className="text-right px-4 py-3">Actions</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {uLoading && (
-                                <tr><td colSpan="4" className="px-4 py-6 text-center text-muted">Loading users…</td></tr>
-                                )}
-                                {!uLoading && visibleUsers.length === 0 && (
-                                <tr><td colSpan="4" className="px-4 py-6 text-center text-muted">No users to display.</td></tr>
-                                )}
-                                {visibleUsers.map(u => (
-                                <tr key={u.id} className="border-t border-white/5">
-                                    <td className="px-4 py-2">{u.username}</td>
-                                    <td className="px-4 py-2">{u.email || "—"}</td>
-                                    <td className="px-4 py-2">
-                                    <Badge tone={u.is_admin ? "role" : "muted"}>{u.is_admin ? "Admin" : "Standard"}</Badge>
-                                    </td>
-                                    <td className="px-4 py-2">
-                                    <div className="flex justify-end gap-2">
-                                        <IconButton title={!isAdmin ? "Admin required" : "Change password"} onClick={()=>doEdit(u)} disabled={!isAdmin}><Pencil size={16}/></IconButton>
-                                        <IconButton title={!isAdmin ? "Admin required" : "Delete user"} onClick={()=>doDelete(u)} disabled={!isAdmin}><Trash2 size={16}/></IconButton>
-                                    </div>
-                                    </td>
-                                </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
-
-                    {/* Pagination */}
-                    <div className="flex items-center justify-between">
-                        <div className="text-xs text-muted">
-                        Page {currentPage} / {pageCount} — {filtered.length} user{filtered.length!==1 ? "s" : ""}
-                        </div>
-                        <div className="flex gap-2">
-                        <button
-                            className="px-3 py-1.5 rounded-md border border-white/10 bg-panel2 disabled:opacity-50"
-                            onClick={()=>setPage(p=>Math.max(1, p-1))}
-                            disabled={currentPage<=1}
-                            title="Previous page"
-                            aria-label="Previous page"
-                        >
-                            Prev
-                        </button>
-                        <button
-                            className="px-3 py-1.5 rounded-md border border-white/10 bg-panel2 disabled:opacity-50"
-                            onClick={()=>setPage(p=>Math.min(pageCount, p+1))}
-                            disabled={currentPage>=pageCount}
-                            title="Next page"
-                            aria-label="Next page"
-                        >
-                            Next
-                        </button>
-                        </div>
-                    </div>
-
-                    <UserModal
-isSelf={modal.user?.username === user?.username}                         open={modal.open}
-                        mode={modal.mode}
-                        user={modal.user}
-                        onClose={()=>setModal({ open:false, mode:"add", user:null })}
-                        onSave={saveUser}
-                        disabled={!isAdmin}
-                    />
-                </div>
-            )}
-
-            {/* MACHINES TAB */}
-            {tab==="machines" && (
-                <div className="grid gap-6 md:grid-cols-2">
-                    <div className="card p-4 flex flex-col items-center justify-center">
-                        <h3 className="text-lg font-medium mb-4">Global control</h3>
-                        <div className={`relative w-44 h-44 mb-3 ${!isAdmin ? "opacity-60" : ""}`}>
-                            {/* {mState==="running" && <div className="absolute inset-0 rounded-full bg-emerald-500/10 animate-ping" />} */}
-                            {mState === "running" && (
-                                <div className="absolute inset-0 rounded-full bg-emerald-500/10 animate-ping pointer-events-none z-0" />
-                            )}
-                            <div className="relative z-10 w-full h-full rounded-full bg-panel2 border-2 border-white/10 flex items-center justify-center">
-                                {mState==="stopped" && (
-                                <button
-                                    onClick={startAll}
-                                    disabled={!isAdmin}
-                                    className="w-20 h-20 rounded-full bg-emerald-600/20 hover:bg-emerald-600/30 border border-white/10 flex items-center justify-center disabled:cursor-not-allowed"
-                                    title="Start all engines"
-                                    aria-label="Start all engines"
-                                >
-                                    <Play size={36} className="text-emerald-400"/>
-
-                                </button>
-                                )}
-                                {mState==="paused" && (
-                                <div className="flex gap-3">
-                                    <button
-                                        onClick={startAll}
-                                        disabled={!isAdmin}
-                                        className="w-20 h-20 rounded-full bg-emerald-600/20 hover:bg-emerald-600/30 border border-white/10 flex items-center justify-center disabled:cursor-not-allowed"
-                                        title="Resume all engines"
-                                        aria-label="Resume all engines"
-                                    >
-                                        <Play size={36} className="text-emerald-300"/>
-                                    </button>
-                                    <button
-                                        onClick={stopAll}
-                                        disabled={!isAdmin}
-                                        className="w-20 h-20 rounded-full bg-red-600/20 hover:bg-red-600/30 border border-white/10 flex items-center justify-center disabled:cursor-not-allowed"
-                                        title="Stop all engines"
-                                        aria-label="Stop all engines"
-                                    >
-                                        <Square size={32} className="text-red-300"/>
-                                    </button>
-                                </div>
-                                )}
-                                {/* {mState==="running" && (
-                                <button
-                                    onClick={stopAll}
-                                    disabled={!isAdmin}
-                                    className="w-20 h-20 rounded-full bg-red-600/20 hover:bg-red-600/30 border border-white/10 flex items-center justify-center disabled:cursor-not-allowed"
-                                    title="Stop all engines"
-                                    aria-label="Stop all engines"
-                                >
-                                    <Pause size={36} className="text-red-400"/>
-                                </button>
-                                )} */}
-                                {(mState==="running" || mState==="mixed") && (
-                                    <button
-                                        onClick={stopAll}
-                                        disabled={!isAdmin}
-                                        className="w-20 h-20 rounded-full bg-red-600/20 hover:bg-red-600/30 
-                                                border border-white/10 flex items-center justify-center 
-                                                disabled:cursor-not-allowed"
-                                        title="Stop all engines"
-                                        aria-label="Stop all engines"
-                                    >
-                                        <Pause size={36} className="text-red-400"/>
-                                    </button>
-                                )}
-
-                                {mState==="loading" && (
-                                <svg className="animate-spin text-white" viewBox="0 0 24 24" width="48" height="48" role="img" aria-label="Loading">
-                                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
-                                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"/>
-                                </svg>
-                                )}
-                            </div>
-                            {/* <div className="w-full h-full rounded-full bg-panel2 border-2 border-white/10 flex items-center justify-center">
-                                
-                            </div> */}
-                        </div>
-                        <div className="text-muted text-sm">
-                            {mState==="stopped" && "All engines stopped"}
-                            {mState==="paused" && "Engines paused"}
-                            {mState==="running" && "Engines running"}
-                            {mState==="mixed" && "Some engines running"}
-                            {mState==="loading" && "Updating..."}
-                        </div>
-                        {!isAdmin && <div className="mt-2 text-xs text-muted">Admin required to start/stop.</div>}
-                    </div>
-
-                    <div className="card p-4">
-                        <h3 className="text-lg font-medium mb-4">Monitored entities</h3>
-                        <div className="grid grid-cols-3 gap-3">
-                            <div className="rounded-xl p-3 bg-white/5">
-                                <div className="text-muted text-xs mb-1">Files</div>
-                                <div className="text-2xl font-semibold">{metrics?.files?.total ?? "—"}</div>
-                            </div>
-                            <div className="rounded-xl p-3 bg-white/5">
-                                <div className="text-muted text-xs mb-1">Folders</div>
-                                <div className="text-2xl font-semibold">{metrics?.folders?.total ?? "—"}</div>
-                            </div>
-                            <div className="rounded-xl p-3 bg-white/5">
-                                <div className="text-muted text-xs mb-1">IPs</div>
-                                <div className="text-2xl font-semibold">{metrics?.ips?.total ?? "—"}</div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* JOURNAL TAB */}
-            {tab==="journal" && (
-                <div className="card p-4 space-y-4 text-sm">
-                    <p className="text-muted">
-                        The journal is append-only: no one can erase it from here. Old events are archived
-                        automatically, and the first reference of every item is kept forever.
-                    </p>
-                    <button onClick={runCheck} disabled={!isAdmin || checking} className="btn disabled:opacity-50">
-                        {checking ? "Checking…" : "Verify journal and references"}
-                    </button>
-                    {check && (
-                        <div className={`px-3 py-2 rounded-md ${check.ok ? "bg-emerald-500/20 text-emerald-300" : "bg-red-500/20 text-red-300"}`}>
-                            {check.ok
-                                ? `Intact: ${check.journal.checked} events and ${check.baselines.checked} references verified.`
-                                : `Tampering detected: ${check.message || check.journal.error || check.baselines.errors.join(" ; ")}`}
-                        </div>
-                    )}
-                    {health && !health.ok && (
-                        <ul className="px-3 py-2 rounded-md bg-amber-500/20 text-amber-300 space-y-1">
-                            {health.failing.map(i => <li key={`f${i.kind}${i.id}`}>{i.target}: {i.error}</li>)}
-                            {health.overdue.map(i => <li key={`o${i.kind}${i.id}`}>{i.target}: scan overdue</li>)}
-                        </ul>
-                    )}
-                </div>
-            )}
-            </div>
-    );
+  useTitle("Réglages");
+  const { user, isAdmin } = useSession();
+  const [params, setParams] = useSearchParams();
+  const tabs = isAdmin ? TABS : TABS.filter(([k]) => ["moteur", "comptes"].includes(k));
+  const tab = tabs.some(([k]) => k === params.get("volet")) ? params.get("volet") : "moteur";
+  return (
+    <>
+      <Head title="Réglages">{isAdmin ? "Chaque action faite ici est inscrite au journal." : "Votre compte est en lecture seule."}</Head>
+      <div className="page narrow">
+        <Segments label="Volet" value={tab} onChange={(v) => setParams({ volet: v }, { replace: true })} options={tabs} />
+        {tab === "moteur" && <Engine isAdmin={isAdmin} />}
+        {tab === "preuves" && <Proofs />}
+        {tab === "export" && <Exports />}
+        {tab === "comptes" && <Accounts user={user} isAdmin={isAdmin} />}
+      </div>
+    </>
+  );
 }

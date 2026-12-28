@@ -128,6 +128,15 @@ def search(*, page: int = 1, limit: int = 50, after: int | None = None, alerts: 
         return [json.loads(body) for body in db.scalars(query.limit(limit))], total
 
 
+def activity(since) -> list[dict]:
+    """Nombre d'événements par heure et par gravité, pour les courbes."""
+    hour = func.strftime("%Y-%m-%dT%H:00:00Z", EventRow.time)
+    with read_tx() as db:
+        rows = db.execute(select(hour, EventRow.severity, func.count())
+                          .where(EventRow.time >= since).group_by(hour, EventRow.severity).order_by(hour))
+        return [{"hour": h, "severity": SEVERITIES[s], "count": n} for h, s, n in rows]
+
+
 def _chained(row) -> dict:
     return {**json.loads(row.body), "chain": {"prev": row.prev_mac, "mac": row.mac}}
 

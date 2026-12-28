@@ -2,7 +2,7 @@
 from datetime import timedelta
 
 import jwt
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordBearer
 
 from app.core.audit_key import same
@@ -14,7 +14,14 @@ from app.db.session import read_tx
 ALGORITHM = "HS256"
 ISSUER = "hids-web"
 
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
+# Session de l'interface. HttpOnly : une page piégée ne peut pas lire le jeton.
+COOKIE = "hids_session"
+# Un site tiers ne peut pas ajouter cet en-tête sans l'accord du serveur (CORS),
+# ce qui l'empêche d'agir avec le cookie de l'utilisateur.
+COOKIE_HEADER = "X-HIDS-Request"
+SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
+
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login", auto_error=False)
 
 
 def create_access_token(user: User) -> str:
@@ -48,7 +55,19 @@ def user_from_token(token: str | None) -> User | None:
     return user
 
 
-def get_current_user(token: str = Depends(oauth2_scheme)) -> User:
+def open_session(request: Request, response: Response, user: User) -> None:
+    https = "https" in (request.url.scheme, request.headers.get("x-forwarded-proto"))
+    response.set_cookie(COOKIE, create_access_token(user), max_age=settings.TOKEN_MINUTES * 60,
+                        httponly=True, samesite="strict", secure=https)
+
+
+def close_session(response: Response) -> None:
+    response.delete_cookie(COOKIE, httponly=True, samesite="strict")
+
+
+def get_current_user(request: Request, token: str | None = Depends(oauth2_scheme)) -> User:
+    if token is None and (request.method in SAFE_METHODS or COOKIE_HEADER in request.headers):
+        token = request.cookies.get(COOKIE)
     user = user_from_token(token)
     if user is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session invalide ou expirée",
