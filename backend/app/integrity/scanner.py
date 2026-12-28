@@ -1,14 +1,18 @@
 """Analyse d'un élément surveillé : relever, comparer, enregistrer, alerter.
 
+Pour une machine distante, l'agent relève et tout le reste se passe ici : il
+n'a pas les références, donc un intrus sur sa machine ne peut pas les changer.
+
 Une alerte est émise quand l'état observé change, pas à chaque analyse : un
 fichier modifié depuis un mois donne une alerte, pas 43 000.
 """
 import os
 import threading
+from datetime import datetime
 
-from app.core.clock import utcnow
+from app.core.clock import iso, utcnow
 from app.core.logging import logger
-from app.db.models import MonitoredFile, MonitoredFolder
+from app.db.models import Agent, MonitoredFile, MonitoredFolder
 from app.db.session import read_tx, write_tx
 from app.events import store
 from app.integrity import baselines, diff, fingerprint, sensitive
@@ -51,6 +55,12 @@ def _target(kind: str, item) -> dict:
     return {"kind": kind, "id": item.id, "path": item.path}
 
 
+def _journal(db, kind: str, item, *, at: datetime | None = None, **fields) -> None:
+    """Événement sur cet élément. `at` : heure du relevé, s'il vient d'un agent."""
+    store.append(db, category=kind, target=_target(kind, item), observed_at=iso(at),
+                 machine=db.get(Agent, item.agent_id) if item.agent_id else None, **fields)
+
+
 def _full_path(item, relative: str) -> str:
     return item.path if relative in (ROOT, fingerprint.TARGET) else os.path.join(item.path, relative)
 
@@ -78,7 +88,9 @@ def assess(kind: str, item, changes: list[dict], previous: fingerprint.Manifest,
             techniques.append("T1548.001")
             reasons.append("setuid_or_capability")
         old, new = previous.get(path, {}), observed.get(path, {})
-        if "h" in fields and old.get("mt") is not None and old["mt"] == new.get("mt"):
+        # Comparé au relevé précédent : un écart déjà signalé n'a plus de raison de changer de date.
+        if ("h" in fields and old.get("h") != new.get("h")
+                and old.get("mt") is not None and old["mt"] == new.get("mt")):
             score = 4
             techniques.append("T1070.006")
             reasons.append("modification_date_unchanged")
@@ -119,7 +131,7 @@ def _remember(kind: str, item, observed) -> None:
     item.entry_count = len(observed)
 
 
-def _first_reference(db, kind: str, item, observed, actor: dict) -> None:
+def _first_reference(db, kind: str, item, observed, actor: dict, at: datetime | None) -> None:
     baselines.add(db, kind, item, observed, origin="initial", author=actor.get("name") or "system")
     _remember(kind, item, observed)
     item.integrity, item.last_error = "ok", None
@@ -130,34 +142,36 @@ def _first_reference(db, kind: str, item, observed, actor: dict) -> None:
         message += " : absent, son apparition déclenchera une alerte"
     if blind:
         message += f" : {len(blind)} élément(s) illisible(s), non couvert(s)"
-    store.append(
-        db, category=kind, action="baseline_created", severity="medium" if blind else "info", message=message,
-        target=_target(kind, item), actor=actor, **_digests(kind, item, observed),
+    _journal(
+        db, kind, item, at=at, action="baseline_created", severity="medium" if blind else "info", message=message,
+        actor=actor, **_digests(kind, item, observed),
         details={"entries": len(observed), "unreadable": blind[:20], "unreadable_total": len(blind)},
     )
+
+
+def _record_failure(db, kind: str, item, error: str, severity: str = "high", at: datetime | None = None) -> None:
+    item.last_scan = at or utcnow()
+    if item.integrity == "error" and item.last_error == error:
+        return
+    item.integrity, item.last_error = "error", error
+    _journal(db, kind, item, at=at, action="scan_failed", severity=severity,
+             message=f"{LABELS[kind]} {item.path} n'est plus vérifié : {error}", details={"error": error})
 
 
 def _fail(kind: str, item_id: int, error: str, severity: str = "high") -> None:
     with write_tx() as db:
         item = db.get(MODELS[kind], item_id)
-        if item is None or item.deleted_at:
-            return
-        item.last_scan = utcnow()
-        if item.integrity == "error" and item.last_error == error:
-            return
-        item.integrity, item.last_error = "error", error
-        store.append(db, category=kind, action="scan_failed", severity=severity,
-                     message=f"{LABELS[kind]} {item.path} n'est plus vérifié : {error}",
-                     target=_target(kind, item), details={"error": error})
+        if item is not None and not item.deleted_at:
+            _record_failure(db, kind, item, error, severity)
 
 
-def _record(db, kind: str, item, observed, actor: dict) -> None:
-    now = utcnow()
+def _record(db, kind: str, item, observed, actor: dict, at: datetime | None = None) -> None:
+    now = at or utcnow()
     item.last_scan = now
     if item.reference_version == 0 and not baselines.versions(db, kind, item.id):
         if store.recorded(db, kind, item.id, "baseline_created"):
             raise baselines.BaselineTampered("la première référence a été effacée")
-        _first_reference(db, kind, item, observed, actor)
+        _first_reference(db, kind, item, observed, actor, at)
         return
 
     rows, reference = baselines.load(db, item, kind)
@@ -184,16 +198,16 @@ def _record(db, kind: str, item, observed, actor: dict) -> None:
     if not changes:
         item.integrity, item.changed_at = "ok", None
         if before not in ("ok", "pending"):
-            store.append(db, category=kind, action="restored", severity="low",
-                         message=f"{LABELS[kind]} {item.path} correspond de nouveau à la référence",
-                         target=_target(kind, item), **_digests(kind, item, observed), details={"previous": before})
+            _journal(db, kind, item, at=at, action="restored", severity="low",
+                     message=f"{LABELS[kind]} {item.path} correspond de nouveau à la référence",
+                     **_digests(kind, item, observed), details={"previous": before})
         elif rewritten:
             known = any(sensitive.lookup(_full_path(item, p)) for p in rewritten)
-            store.append(
-                db, category=kind, action="rewritten", severity="medium" if known else "low",
+            _journal(
+                db, kind, item, at=at, action="rewritten", severity="medium" if known else "low",
                 message=f"{LABELS[kind]} {item.path} est identique mais a été réécrit depuis la dernière analyse : "
                         "il a pu être modifié puis remis en place",
-                target=_target(kind, item), **_digests(kind, item, observed),
+                **_digests(kind, item, observed),
                 details={"paths": rewritten[:20], "paths_total": len(rewritten)})
         return
 
@@ -203,8 +217,8 @@ def _record(db, kind: str, item, observed, actor: dict) -> None:
     item.changed_at = now
     severity, techniques, reasons = assess(kind, item, changes, previous, observed)
     action, message = _message(kind, item, changes, observed)
-    store.append(
-        db, category=kind, action=action, severity=severity, message=message, target=_target(kind, item),
+    _journal(
+        db, kind, item, at=at, action=action, severity=severity, message=message,
         **_digests(kind, item, observed), changes=[diff.describe(c) for c in changes], changes_total=len(changes),
         techniques=sensitive.technique_list(techniques),
         details={"reasons": reasons} if reasons else {},
@@ -217,7 +231,7 @@ def scan(kind: str, item_id: int, *, force: bool = False, actor: dict | None = N
         with _exclusive(kind, item_id):
             with read_tx() as db:
                 item = db.get(MODELS[kind], item_id)
-                if item is None or item.deleted_at or (item.status != "active" and not force):
+                if item is None or item.deleted_at or item.agent_id or (item.status != "active" and not force):
                     return False
                 path = item.path
             observed = fingerprint.OBSERVERS[kind](path)
@@ -240,6 +254,40 @@ def scan(kind: str, item_id: int, *, force: bool = False, actor: dict | None = N
     return True
 
 
+def receive(db, kind: str, item, observed: fingerprint.Manifest, at: datetime) -> None:
+    """Traite le relevé d'un agent, comme `scan` traite celui de la machine locale."""
+    expected = {"file": "dir", "folder": "file"}[kind]
+    if not item.reference_version and observed.get(fingerprint.TARGET, observed[ROOT])["t"] == expected:
+        # Un dossier suivi comme fichier ferait croire que son contenu est surveillé.
+        real = "un dossier" if kind == "file" else "un fichier"
+        item.agent_state = None
+        _record_failure(db, kind, item, f"ce chemin est {real} : retirez-le puis ajoutez-le comme tel", at=at)
+        return
+    try:
+        _record(db, kind, item, observed, {"type": "system"}, at)
+    except baselines.BaselineTampered as exc:
+        _record_failure(db, kind, item, f"référence falsifiée, {exc}", "critical", at)
+        item.agent_state = None
+        return
+    item.agent_state = fingerprint.state(observed)
+
+
+def receive_failure(db, kind: str, item, error: str, at: datetime) -> None:
+    _record_failure(db, kind, item, error, at=at)
+    # L'agent renverra un relevé complet dès que la lecture remarchera.
+    item.agent_state = None
+
+
+def _last_received(item) -> fingerprint.Manifest:
+    """État à valider pour un agent. Ce qui a changé depuis sur la machine distante
+    sera un écart avec la nouvelle référence, donc une alerte au prochain relevé."""
+    if not item.observed_manifest:
+        raise ValueError("cette machine n'a encore envoyé aucun relevé")
+    if item.integrity == "error":
+        raise ValueError("le dernier relevé de cette machine a échoué")
+    return fingerprint.unpack(item.observed_manifest)
+
+
 def accept(kind: str, item_id: int, *, signature: str, reason: str, actor: dict) -> dict:
     """Déclare légitime l'état examiné : il devient la nouvelle référence.
 
@@ -249,10 +297,12 @@ def accept(kind: str, item_id: int, *, signature: str, reason: str, actor: dict)
     """
     with _exclusive(kind, item_id):
         with read_tx() as db:
-            path = db.get(MODELS[kind], item_id).path
-        observed = fingerprint.OBSERVERS[kind](path)
+            item = db.get(MODELS[kind], item_id)
+        observed = None if item.agent_id else fingerprint.OBSERVERS[kind](item.path)
         with write_tx() as db:
             item = db.get(MODELS[kind], item_id)
+            if observed is None:
+                observed = _last_received(item)
             if fingerprint.signature(observed) != signature:
                 raise StaleReview
             rows, reference = baselines.load(db, item, kind)
@@ -264,10 +314,10 @@ def accept(kind: str, item_id: int, *, signature: str, reason: str, actor: dict)
                                 reason=reason, previous=reference)
             _remember(kind, item, observed)
             item.integrity, item.changed_at, item.last_error = "ok", None, None
-            store.append(
-                db, category=kind, action="baseline_accepted", severity="low",
+            _journal(
+                db, kind, item, action="baseline_accepted", severity="low",
                 message=f"{actor['name']} a déclaré légitime l'état de {item.path} : référence v{row.version}",
-                target=_target(kind, item), actor=actor, **_digests(kind, item, observed),
+                actor=actor, **_digests(kind, item, observed),
                 changes=[diff.describe(c) for c in changes], changes_total=len(changes),
                 details={"reason": reason, "previous_reference": old},
             )

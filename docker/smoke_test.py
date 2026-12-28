@@ -109,6 +109,25 @@ def main():
         tried = run("exec", "-T", "hids", "sh", "-c", f"echo x >> {path}", check=False)
         check(f"écriture refusée : {path}", tried.returncode != 0)
 
+    token_agent = http("/api/hosts/enroll", {"name": "agent-de-test"}, token=token)["token"]
+    # Une seconde « machine » : le dossier `machine`, vu par la même image lancée en agent.
+    machine = work / "machine"
+    (machine / "etc").mkdir(parents=True)
+    (machine / "etc/passwd").write_text("v1")
+    agent = subprocess.run(
+        ["docker", "run", "-d", "--name", "hids-smoke-agent", "--network", "hids-smoke_default", "-v", f"{machine}:/host:ro",
+         "-e", "HIDS_SERVER=http://hids:8000", "-e", "HIDS_ALLOW_PLAINTEXT=1", "-e", f"HIDS_ENROLL_TOKEN={token_agent}",
+         "--read-only", "--tmpfs", "/tmp", "--cap-drop", "ALL", "--cap-add", "DAC_READ_SEARCH", "--cap-add", "CHOWN",
+         "--cap-add", "SETUID", "--cap-add", "SETGID", env["HIDS_IMAGE"], "agent"], capture_output=True, text=True)
+    check("agent lancé", agent.returncode == 0, agent.stderr)
+    host = wait("agent inscrit", lambda: next((h for h in http("/api/hosts", token=token) if not h["local"]), None))
+    distant = http("/api/monitoring/files", {"path": "/etc/passwd", "frequency": "weekly", "host_id": host["id"]}, token=token)
+    distant = f"/api/monitoring/files/{distant['id']}"
+    wait("fichier de l'autre machine relevé", lambda: state(distant))
+    (machine / "etc/passwd").write_text("v2")
+    wait("sa modification est vue", lambda: state(distant)["integrity"] == "changed")
+    subprocess.run(["docker", "rm", "-f", "-v", "hids-smoke-agent"], capture_output=True)
+
     run("restart")
     wait("redémarrage", lambda: http("/api/status")["status"] == "ok")
     check("sessions et références conservées", http(folder, token=token)["integrity"] == "changed")
@@ -122,6 +141,7 @@ try:
     main()
     print("Tout est bon.")
 finally:
+    subprocess.run(["docker", "rm", "-f", "-v", "hids-smoke-agent"], capture_output=True)
     # Les données appartiennent au compte du conteneur : c'est à lui de les effacer.
     run("run", "--rm", "--no-deps", "-T", "--entrypoint", "sh", "--user", "10001", "hids", "-c",
         "rm -rf /app/data/* /app/data/.[!.]* /app/logs/*", check=False)

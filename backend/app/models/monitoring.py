@@ -1,14 +1,17 @@
 import ipaddress
+import ntpath
 import os
+import posixpath
 from datetime import datetime
 from typing import Annotated, Any
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from app.db.models import FrequencyEnum, StatusEnum
 
 
-def _path(value: str) -> str:
+def normalize_path(value: str, rules=os.path) -> str:
+    """`rules` : `posixpath` ou `ntpath`, selon la machine où se trouve le chemin."""
     value = value.strip("\r\n")
     if not value or "\x00" in value or len(value) > 4096:
         raise ValueError("chemin vide, trop long ou invalide")
@@ -16,12 +19,12 @@ def _path(value: str) -> str:
         value.encode("utf-8")
     except UnicodeEncodeError:
         raise ValueError("chemin illisible en UTF-8") from None
-    if not os.path.isabs(value):
-        raise ValueError("le chemin doit être absolu, sur la machine où tourne le HIDS")
+    if not rules.isabs(value) or rules is ntpath and not ntpath.splitdrive(value)[0]:
+        raise ValueError("le chemin doit être absolu, sur la machine surveillée")
     if ".." in value.replace("\\", "/").split("/"):
         raise ValueError("le chemin ne doit pas contenir « .. »")
     # normpath conserve un double « / » initial.
-    return "/" + os.path.normpath(value).lstrip("/") if os.sep == "/" else os.path.normpath(value)
+    return "/" + rules.normpath(value).lstrip("/") if rules is posixpath else rules.normpath(value)
 
 
 def _ip(value: str) -> str:
@@ -33,9 +36,18 @@ def _ip(value: str) -> str:
 
 
 class PathItemCreate(BaseModel):
-    path: Annotated[str, AfterValidator(_path)]
+    path: str
     frequency: FrequencyEnum = FrequencyEnum.hourly
     status: StatusEnum = StatusEnum.active
+    # Vide : la machine du serveur.
+    host_id: str | None = None
+
+    @model_validator(mode="after")
+    def _local_path(self):
+        # Pour une autre machine, les règles dépendent de son système : voir `add_item`.
+        if self.host_id is None:
+            self.path = normalize_path(self.path)
+        return self
 
 
 class IPItemCreate(BaseModel):
@@ -70,6 +82,8 @@ class _Read(BaseModel):
 
 
 class PathItemRead(_Read):
+    host_id: str
+    host_name: str
     path: str
     integrity: str
     original_hash: str | None

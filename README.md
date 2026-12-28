@@ -10,7 +10,7 @@ fichiers et dossiers sensibles, la compare régulièrement, et raconte ce qui a 
 * **On apprend pourquoi.** Chaque fichier sensible connu est relié à la technique
   d'attaque MITRE ATT&CK qui le vise.
 
-À lire : [l'audit de sécurité](docs/AUDIT.md) · [le format des événements](docs/EVENT_FORMAT.md) · [l'export vers un SIEM](docs/SIEM.md) · [Docker](docs/DOCKER.md) · [la suite](docs/PLAN.md)
+À lire : [l'audit de sécurité](docs/AUDIT.md) · [le format des événements](docs/EVENT_FORMAT.md) · [l'export vers un SIEM](docs/SIEM.md) · [Docker](docs/DOCKER.md) · [plusieurs machines](docs/AGENTS.md) · [la suite](docs/PLAN.md)
 
 ---
 
@@ -91,6 +91,7 @@ backend/app/
   api/         routes REST et WebSocket
   services/    comptes, éléments surveillés, réseau
   core/        configuration, jetons, planification, clé d'audit
+  agent/       programme installé sur les machines distantes
   engine.py    démarrage, signe de vie, état de santé
 hids-web/      interface React
 docker/        commande de l'image, HTTPS, test de l'image

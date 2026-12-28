@@ -9,6 +9,8 @@ Les liens sont suivis ici et non par le noyau : pour lui, un lien vers
 
 Sans HIDS_HOST_ROOT, tout se comporte comme les fonctions de `os.path`.
 """
+from __future__ import annotations  # l'agent tourne aussi avec Python 3.9
+
 import os
 import re
 from pathlib import Path

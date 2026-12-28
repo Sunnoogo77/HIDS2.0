@@ -19,6 +19,7 @@ COPY backend/requirements.txt ./
 RUN pip install --no-cache-dir --no-compile -r requirements.txt
 
 COPY backend/app ./app
+RUN python -m app.agent.bundle hids-agent.pyz
 COPY --from=web /src/dist ./web
 COPY --chmod=755 docker/hids /usr/local/bin/hids
 # Le code appartient à root : le processus, lui, ne peut écrire que dans data et logs.

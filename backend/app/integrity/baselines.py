@@ -19,11 +19,13 @@ class BaselineTampered(Exception):
     pass
 
 
-def _mac(row: Baseline) -> str:
-    return seal("baseline", canonical([
+def _mac(row: Baseline, agent_id: str) -> str:
+    values = [
         row.kind, row.item_id, row.version, row.path, row.origin, row.signature, row.content_hash,
         row.entry_count, row.reason, row.created_by, iso(row.created_at),
-    ]), row.payload)
+    ]
+    # Rien de plus pour la machine locale : ses sceaux d'avant les agents restent valables.
+    return seal("baseline", canonical(values + [agent_id] if agent_id else values), row.payload)
 
 
 def versions(db, kind: str, item_id: int) -> list[Baseline]:
@@ -39,7 +41,7 @@ def load(db, item, kind: str) -> tuple[list[Baseline], Manifest]:
         raise BaselineTampered("une version de référence manque")
     manifest: Manifest = {}
     for row in rows:
-        if not same(row.mac, _mac(row)):
+        if not same(row.mac, _mac(row, item.agent_id)):
             raise BaselineTampered(f"la référence v{row.version} a été modifiée")
         if row.path != item.path:
             raise BaselineTampered("le chemin surveillé ne correspond plus à la référence")
@@ -64,7 +66,7 @@ def add(db, kind: str, item, manifest: Manifest, *, origin: str, author: str,
         # Précision que SQLite restitue à l'identique dans le sceau.
         created_at=utcnow().replace(microsecond=0),
     )
-    row.mac = _mac(row)
+    row.mac = _mac(row, item.agent_id)
     db.add(row)
     item.reference_version = version
     item.reference_hash = row.content_hash or row.signature
