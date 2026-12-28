@@ -1,13 +1,12 @@
 """Surveillance d'une adresse : une connexion avec elle existe-t-elle ?"""
 import ipaddress
 
-import psutil
-
 from app.core.clock import iso, utcnow
 from app.core.logging import logger
 from app.db.models import MonitoredIP
 from app.db.session import read_tx, write_tx
 from app.events import store
+from app.services.connections import net_connections
 
 
 def same_address(a: str, b: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
@@ -23,7 +22,7 @@ def connections_with(ip: str) -> list[dict]:
     wanted = ipaddress.ip_address(ip)
     return [
         {"status": c.status, "local_port": c.laddr.port if c.laddr else None, "remote_port": c.raddr.port}
-        for c in psutil.net_connections(kind="inet") if c.raddr and same_address(c.raddr.ip, wanted)
+        for c in net_connections() if c.raddr and same_address(c.raddr.ip, wanted)
     ]
 
 

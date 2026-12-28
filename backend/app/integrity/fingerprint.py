@@ -18,6 +18,7 @@ from pathlib import Path
 
 from app.core.audit_key import canonical
 from app.core.config import settings
+from app.integrity import hostfs
 
 Manifest = dict[str, dict]
 ROOT = "."
@@ -33,9 +34,36 @@ class ScanError(Exception):
     """Le relevé est impossible ou serait incomplet : ne rien en conclure."""
 
 
-def own_dirs() -> tuple[str, ...]:
-    """Dossiers où le HIDS écrit : les surveiller déclencherait des alertes sans fin."""
-    return tuple(os.path.realpath(p) for p in (settings.DATA_DIR, settings.LOG_DIR))
+def own_ids() -> set[tuple[int, int]]:
+    """Dossiers où le HIDS écrit : les surveiller déclencherait des alertes sans fin.
+
+    Identifiés par inode : dans un conteneur, le volume de données apparaît aussi
+    sous un autre chemin, celui de la machine.
+    """
+    found = set()
+    for path in (settings.DATA_DIR, settings.LOG_DIR):
+        try:
+            info = os.stat(path)
+            found.add((info.st_dev, info.st_ino))
+        except OSError:
+            pass  # pas encore créé
+    return found
+
+
+def is_own(path: str) -> bool:
+    """`path` est-il un dossier du HIDS, ou dans l'un d'eux ?"""
+    own = own_ids()
+    while True:
+        try:
+            info = os.stat(path)
+            if (info.st_dev, info.st_ino) in own:
+                return True
+        except OSError:
+            pass
+        parent = os.path.dirname(path)
+        if parent == path:
+            return False
+        path = parent
 
 
 def is_inside(path: str, root: str) -> bool:
@@ -119,36 +147,40 @@ def _entry(path: str) -> dict:
 
 
 def _root_entry(path: str) -> dict:
+    """Entrée d'un chemin déjà traduit par `hostfs`."""
     try:
+        hostfs.check_visible(path)
         return _entry(path)
     except (FileNotFoundError, NotADirectoryError):
         # Un fichier absent est un état à part entière : /etc/ld.so.preload
         # n'existe normalement pas, et son apparition est un signal fort.
         return {"t": "absent"}
+    except hostfs.NotMounted as exc:
+        raise ScanError(str(exc)) from exc
     except OSError as exc:
         raise ScanError(f"accès impossible ({_error(exc)})") from exc
 
 
 def observe_file(path: str) -> Manifest:
-    manifest = {ROOT: _root_entry(path)}
+    manifest = {ROOT: _root_entry(hostfs.locate(path))}
     if manifest[ROOT]["t"] == "link":
-        manifest[TARGET] = _root_entry(os.path.realpath(path))
+        manifest[TARGET] = _root_entry(hostfs.real(path))
     return manifest
 
 
 def observe_folder(path: str) -> Manifest:
-    root = _root_entry(path)
+    base = hostfs.locate(path)
+    root = _root_entry(base)
     manifest: Manifest = {ROOT: root}
-    base = path
     if root["t"] == "link":
-        base = os.path.realpath(path)
+        base = hostfs.real(path)
         manifest[TARGET] = _root_entry(base)
     if manifest.get(TARGET, root)["t"] != "dir":
         return manifest
 
-    skipped = own_dirs()
-    if not any(is_inside(base, v) for v in VIRTUAL_ROOTS):
-        skipped += VIRTUAL_ROOTS
+    own = own_ids()
+    virtual = tuple(hostfs.root() + v for v in VIRTUAL_ROOTS)
+    skipped = () if any(is_inside(base, v) for v in virtual) else virtual
     pending = [(base, "")]
     while pending:
         directory, prefix = pending.pop()
@@ -171,6 +203,8 @@ def observe_folder(path: str) -> Manifest:
                 continue
             except OSError as exc:
                 entry = {"t": "unknown", "e": _error(exc)}
+            if entry["t"] == "dir" and any(entry["i"] == inode for _, inode in own) and is_own(full):
+                continue
             manifest[prefix + name] = entry
             if len(manifest) > settings.MAX_FOLDER_ENTRIES:
                 raise ScanError(f"plus de {settings.MAX_FOLDER_ENTRIES} éléments : surveillez un sous-dossier")

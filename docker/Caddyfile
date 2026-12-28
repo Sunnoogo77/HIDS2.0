@@ -1,0 +1,15 @@
+{
+	admin off
+}
+
+(tls_auto) {
+}
+(tls_internal) {
+	tls internal
+}
+
+{$HIDS_DOMAIN} {
+	import tls_{$HIDS_TLS:auto}
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy hids:8000
+}

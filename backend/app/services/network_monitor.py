@@ -5,6 +5,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional, Tuple, List, Dict, Any
 
 from app.core.logging import logger
+from app.services.connections import net_connections
 
 try:
     import psutil
@@ -136,7 +137,7 @@ def get_current_connections(limit: int = 5000) -> Tuple[List[Dict[str, Any]], Op
         return [], "psutil_unavailable", _iso(now)
 
     try:
-        conns = psutil.net_connections(kind="inet")
+        conns = net_connections()
     except Exception as exc:
         logger.warning("network_monitor: psutil.net_connections failed (%s)", exc)
         return [], "psutil_failed", _iso(now)
@@ -160,7 +161,7 @@ def get_connections_snapshot(
         return [], "psutil_unavailable", _iso(now)
 
     try:
-        conns = psutil.net_connections(kind="inet")
+        conns = net_connections()
     except Exception as exc:
         logger.warning("network_monitor: psutil.net_connections failed (%s)", exc)
         return [], "psutil_failed", _iso(now)

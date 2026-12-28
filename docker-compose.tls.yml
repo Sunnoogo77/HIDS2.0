@@ -1,0 +1,26 @@
+# Accès par le réseau, en HTTPS :
+#   HIDS_DOMAIN=hids.exemple.fr docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d
+services:
+  hids:
+    # Seul Caddy atteint l'API : on peut croire l'adresse du client qu'il transmet.
+    ports: !reset []
+    environment:
+      FORWARDED_ALLOW_IPS: "*"
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      HIDS_DOMAIN: "${HIDS_DOMAIN:?HIDS_DOMAIN manquant : nom par lequel on accède au HIDS}"
+      # « internal » : certificat signé par une autorité locale, pour un réseau sans nom public.
+      HIDS_TLS: "${HIDS_TLS:-auto}"
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    ports:
+      - "80:80"
+      - "443:443"
+    depends_on: [hids]
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
