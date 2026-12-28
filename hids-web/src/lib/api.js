@@ -1,6 +1,9 @@
 // src/lib/api.js
 const BASE = import.meta.env.VITE_API_BASE || "";
-console.log("API base:", BASE);
+
+/** Appelé quand le serveur refuse la session : jeton expiré ou révoqué. */
+let onUnauthorized = () => {};
+export const setUnauthorizedHandler = (fn) => { onUnauthorized = fn; };
 
 async function fetchJson(path, { method = "GET", token, body, form } = {}) {
     const url = `${BASE}${path}`;
@@ -19,8 +22,11 @@ async function fetchJson(path, { method = "GET", token, body, form } = {}) {
 
     if (!res.ok) {
         let data = null;
-        try { if (ct.includes("application/json")) data = JSON.parse(txt); } catch {}
-        const err = new Error(`HTTP ${res.status} ${res.statusText}`);
+        try { if (ct.includes("application/json")) data = JSON.parse(txt); } catch { /* réponse illisible */ }
+        // Les erreurs de validation arrivent sous forme de liste.
+        if (Array.isArray(data?.detail)) data.detail = data.detail.map((d) => d.msg.replace(/^Value error, /, "")).join(" ; ");
+        if (res.status === 401 && token) onUnauthorized();
+        const err = new Error(data?.detail || `HTTP ${res.status} ${res.statusText}`);
         err.status = res.status;
         err.body = data ?? txt;
         throw err;
@@ -50,19 +56,16 @@ export const api = {
     /* -------------- Monitoring --------------- */
     listFiles:   (t)        => fetchJson("/monitoring/files", { token: t }),
     createFile:  (t, d)     => fetchJson("/monitoring/files", { method: "POST", token: t, body: d }),
-    updateFile:  (t, id, d) => fetchJson(`/monitoring/files/${id}`, { method: "PUT", token: t, body: d }),
     deleteFile:  (t, id)    => fetchJson(`/monitoring/files/${id}`, { method: "DELETE", token: t }),
     scanNowFile: (t, id)    => fetchJson(`/monitoring/files/${id}/scan-now`, { method: "POST", token: t }),
 
     listFolders: (t)        => fetchJson("/monitoring/folders", { token: t }),
     createFolder:(t, d)     => fetchJson("/monitoring/folders", { method: "POST", token: t, body: d }),
-    updateFolder:(t, id, d) => fetchJson(`/monitoring/folders/${id}`, { method: "PUT", token: t, body: d }),
     deleteFolder:(t, id)    => fetchJson(`/monitoring/folders/${id}`, { method: "DELETE", token: t }),
     scanNowFolder:(t, id)   => fetchJson(`/monitoring/folders/${id}/scan-now`, { method: "POST", token: t }),
 
     listIps:     (t)        => fetchJson("/monitoring/ips", { token: t }),
     createIp:    (t, d)     => fetchJson("/monitoring/ips", { method: "POST", token: t, body: d }),
-    updateIp:    (t, id, d) => fetchJson(`/monitoring/ips/${id}`, { method: "PUT", token: t, body: d }),
     deleteIp:    (t, id)    => fetchJson(`/monitoring/ips/${id}`, { method: "DELETE", token: t }),
     scanNowIp:   (t, id)    => fetchJson(`/monitoring/ips/${id}/scan-now`, { method: "POST", token: t }),
 
@@ -78,54 +81,27 @@ export const api = {
     listConnections: (t, { since, limit = 500, requireRunning = true } = {}) =>
         fetchJson(`/network/connections?${qs({ since, limit, require_running: requireRunning })}`, { token: t }),
 
-    /* ---------------- Alerts & Activity (LOG FILE FIRST) --------------- */
-    listHidsLog: async (t, { type = "activity", page = 1, limit = 10, level = "", contains = "" } = {}) => {
-        try {
-        const r = await fetchJson(`/logs/hids?${qs({ log_type: type, page, limit, level, contains })}`, { token: t });
-        return { lines: r.lines, page_count: r.page_count, total: r.total };
-        } catch (e) {
-        // Fallback si l’endpoint n’existe pas encore
-        if (e.status === 404) {
-            if (type === "activity") {
-            const a = await fetchJson(`/activity?${qs({ limit, offset: (page - 1) * limit })}`, { token: t });
-            const items = a?.items || a || [];
-            return { lines: items.map(x => ({ ts: x.ts, level: x.level || "INFO", source: x.kind || x.entity_type, msg: x.message || x.raw || "" })), page_count: 1, total: items.length };
-            } else {
-            const al = await fetchJson(`/alerts?${qs({ limit, offset: (page - 1) * limit })}`, { token: t });
-            const items = al?.items || al || [];
-            return { lines: items.map(x => ({ ts: x.ts, level: x.severity || "INFO", source: x.entity_type, msg: x.message || "" })), page_count: 1, total: items.length };
-            }
-        }
-        throw e;
-        }
-    },
-    clearHidsLog: (t, type) =>
-        fetchJson("/logs/hids/clear", { method: "POST", token: t, body: { type } }),
-    // purge avancée: type=activity|alerts, level=..., from=ISO, to=ISO
-    purgeHidsLog: (t, { type, level, from, to }) =>
-        fetchJson("/logs/hids/purge", { method: "POST", token: t, body: { type, level, from, to } }),
+    /* ---------------- Events ---------------- */
+    // Format décrit dans docs/EVENT_FORMAT.md
+    events: (t, params = {}) => fetchJson(`/events?${qs(params)}`, { token: t }),
+    health: (t) => fetchJson("/engine/health", { token: t }),
+    verify: (t) => fetchJson("/integrity/verify", { token: t }),
 
-    // Compat list
-    listAlerts: (t, { limit, offset, severity, entity_type } = {}) =>
-        fetchJson(`/alerts?${qs({ limit, offset, severity, entity_type })}`, { token: t })
-        .then((res) => Array.isArray(res) ? ({ items: res, total: res.length }) :
-            ({ items: res.items || [], total: res.total ?? res.count ?? (res.items || []).length })),
-    listActivity: (t, { limit, offset, kind, entity_type } = {}) =>
-        fetchJson(`/activity?${qs({ limit, offset, kind, entity_type })}`, { token: t })
-        .then((res) => Array.isArray(res) ? ({ items: res, total: res.length }) :
-            ({ items: res.items || [], total: res.total ?? res.count ?? (res.items || []).length })),
+    /* ---------------- Integrity ---------------- */
+    // kind : "files" | "folders"
+    changes: (t, kind, id) => fetchJson(`/monitoring/${kind}/${id}/changes`, { token: t }),
+    history: (t, kind, id) => fetchJson(`/monitoring/${kind}/${id}/history`, { token: t }),
+    accept:  (t, kind, id, body) => fetchJson(`/monitoring/${kind}/${id}/accept`, { method: "POST", token: t, body }),
 
     /* ---------------- Users (Settings) --------------- */
     listUsers:   (t)                 => fetchJson("/users", { token: t }),
     createUser:  (t, { username, email, password, is_admin }) =>
         fetchJson("/users", { method: "POST", token: t, body: { username, email, password, is_admin: !!is_admin } }),
-//     updateUserPassword: (t, id, { password }) =>
-//         fetchJson(`/users/${id}/password`, { method: "PUT", token: t, body: { password } }),
-    updateUserPassword: (t, id, { password }) =>
+    updateUserPassword: (t, id, { password, currentPassword }) =>
     fetchJson(`/users/${id}/password`, {
         method: "PUT",
         token: t,
-        body: { new_password: password }   // <-- attendu par l’API
+        body: { new_password: password, current_password: currentPassword || null }
     }),
     
     deleteUser:  (t, id)             => fetchJson(`/users/${id}`, { method: "DELETE", token: t }),

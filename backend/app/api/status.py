@@ -1,31 +1,14 @@
 from fastapi import APIRouter
-from pydantic import BaseModel
-from datetime import datetime
+from fastapi.responses import JSONResponse
 
-router = APIRouter(tags=["status"])
+from app import engine
+from app.core.clock import iso, utcnow
 
-class StatusResponse(BaseModel):
-    status: str
-    file: str
-    folder: str
-    ip: str
-    timestamp: datetime
-    
-@router.get("/status", response_model=StatusResponse)
-async def get_status():
-    """
-    Récupère le statut de l'application.
-    """
-    # Remplacez ces valeurs par la logique réelle pour obtenir le statut
-    status = "OK"
-    file = "example.txt"
-    folder = "/path/to/folder"
-    ip = "10.10.1.1"
-    timestamp = datetime.now()
-    return StatusResponse(
-        status=status,
-        file=file,
-        folder=folder,
-        ip=ip,
-        timestamp=timestamp
-    )
+router = APIRouter(prefix="/api", tags=["status"])
+
+
+@router.get("/status")
+def status():
+    """Sonde publique (Docker, supervision) : elle ne révèle rien de ce qui est surveillé."""
+    ok = engine.health()["ok"]
+    return JSONResponse({"status": "ok" if ok else "degraded", "timestamp": iso(utcnow())})

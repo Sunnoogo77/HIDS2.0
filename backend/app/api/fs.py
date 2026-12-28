@@ -4,19 +4,13 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from app.core.config import settings
-from app.core.security import get_current_active_user
-
-
-def _require_admin(user=Depends(get_current_active_user)):
-    if not getattr(user, "is_admin", False):
-        raise HTTPException(status_code=403, detail="Admin privileges required")
-    return user
+from app.core.security import require_admin
 
 
 router = APIRouter(
     prefix="/api/fs",
     tags=["filesystem"],
-    dependencies=[Depends(_require_admin)],
+    dependencies=[Depends(require_admin)],
 )
 
 
@@ -58,7 +52,9 @@ def list_entries(
     path: str = Query("/", description="Chemin absolu sur le serveur"),
     kind: Literal["any", "file", "dir"] = Query("any")
 ):
-    p = Path(path).expanduser()
+    if "\x00" in path:
+        raise HTTPException(status_code=400, detail="Invalid path")
+    p = Path(path)
     if not p.is_absolute():
         raise HTTPException(status_code=400, detail="Path must be absolute")
 
@@ -75,6 +71,9 @@ def list_entries(
     try:
         items: list[FsItem] = []
         for entry in sorted(p.iterdir(), key=lambda e: (not e.is_dir(), e.name.lower())):
+            # Un lien qui sort des racines autorisées n'est pas révélé.
+            if entry.is_symlink() and not _is_under_allowed_roots(entry):
+                continue
             t = "dir" if entry.is_dir() else "file"
             if kind != "any" and t != kind:
                 continue

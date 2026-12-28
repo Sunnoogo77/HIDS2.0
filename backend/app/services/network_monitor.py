@@ -65,6 +65,8 @@ def _process_name(pid: Optional[int]) -> Optional[str]:
     except Exception as exc:
         logger.warning("network_monitor: failed to read process name for pid=%s (%s)", pid, exc)
         name = None
+    if len(_PROC_CACHE) > 5000:
+        _PROC_CACHE.clear()
     _PROC_CACHE[pid] = {
         "name": name,
         "expires_at": now.replace(microsecond=0) + timedelta(seconds=PROCESS_CACHE_TTL_SECONDS),

@@ -1,268 +1,125 @@
-# HIDS-Web 2.0
+# HIDS-Web
 
-**Host Intrusion Detection System – local-first avec interface web.**
-Surveille **fichiers**, **dossiers** et **adresses IP**, planifie des scans, centralise les **logs** et expose une **API FastAPI**. Frontend React (Vite + Tailwind) pour piloter le tout.
+**Détection d'intrusion sur l'hôte, à but éducatif.** L'outil relève l'empreinte des
+fichiers et dossiers sensibles, la compare régulièrement, et raconte ce qui a changé.
 
----
+* **La première empreinte est gardée pour toujours.** Déclarer un changement légitime
+  crée une nouvelle référence, avec son auteur et son motif, sans effacer les précédentes.
+* **Tout est tracé.** Le journal est en ajout seul et scellé : le modifier se voit.
+* **Le disque ne se remplit pas.** Une alerte par changement, pas une par analyse.
+* **On apprend pourquoi.** Chaque fichier sensible connu est relié à la technique
+  d'attaque MITRE ATT&CK qui le vise.
 
-## 🚀 Fonctionnalités (MVP)
-
-* Authentification **JWT** (rôles *admin* / *user*)
-* CRUD de surveillance : **files**, **folders**, **IPs**
-  Fréquences : `minutely | hourly | daily | weekly` + statut `active | paused`
-* **Scheduler** (jobs persistants) et **logs** applicatifs (fichier)
-* **Network Monitor** : connexions actives (IP/ports/proto/PID/process)
-* **Reports** (base JSON, extension HTML/PDF prévue), métriques & statut
-* Intégrations (ex. VirusTotal, webhooks) & réglages “admin-only”
+À lire : [l'audit de sécurité](docs/AUDIT.md) · [le format des événements](docs/EVENT_FORMAT.md) · [la suite](docs/PLAN.md)
 
 ---
 
-## 🧱 Architecture
+## Démarrage (Docker)
 
-**Backend** (FastAPI, SQLAlchemy, Pydantic v1, SQLite)
+```bash
+cp .env.example .env
+sed -i "s/^JWT_SECRET=.*/JWT_SECRET=$(openssl rand -hex 32)/" .env
+docker compose up -d --build
+docker compose exec api python -m app.scripts.create_admin --username alice
+```
+
+Interface : <http://localhost:5173>. API : <http://localhost:8000/api>.
+
+> Dans Docker, l'outil ne voit que les fichiers du conteneur. Pour surveiller une
+> machine, lancez l'API directement dessus en attendant le chantier Docker.
+
+## Démarrage (sans Docker, Python 3.10 ou plus)
+
+```bash
+cd backend
+python -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt
+export JWT_SECRET=$(openssl rand -hex 32)      # à conserver d'un lancement à l'autre
+python -m app.scripts.create_admin --username alice
+uvicorn app.main:app --port 8000
+```
+
+Un compte sans droits `root` ne lit pas tout : les fichiers illisibles sont signalés.
+
+## Mise à jour depuis la 2.0
+
+La base est complétée au premier démarrage et vos anciennes empreintes deviennent la
+première référence. Avant de commencer :
+
+1. sauvegardez `data/` ;
+2. remplacez `JWT_SECRET` : les secrets courts ou déjà publiés sont refusés ;
+3. changez les mots de passe : `create_admin --username <nom> --reset-password`.
+
+`data/jobs.db` et `logs/alerts.log` ne servent plus.
+
+---
+
+## Utiliser l'API
+
+```bash
+TOKEN=$(curl -s http://localhost:8000/api/auth/login \
+  --data-urlencode username=alice --data-urlencode "password=$MOT_DE_PASSE" \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
+api() { curl -s -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" "$@"; }
+B=http://localhost:8000/api
+
+# Surveiller un fichier (fréquence : minutely, hourly, daily, weekly)
+api $B/monitoring/files -d '{"path":"/etc/ssh/sshd_config","frequency":"minutely"}'
+# Ce qui a changé, et la signature de cet état
+api $B/monitoring/files/1/changes
+# Le déclarer légitime
+api $B/monitoring/files/1/accept -d '{"signature":"<signature>","reason":"Mise à jour de SSH"}'
+# Toutes les références et tous les événements depuis le début
+api $B/monitoring/files/1/history
+# Alertes récentes
+api "$B/events?alerts=true"
+# Le journal et les références sont-ils intacts ?
+api $B/integrity/verify
+```
+
+`HIDS_ENABLE_DOCS=true` ouvre la documentation interactive sur `/docs`.
+
+| Rôle | Peut |
+| --- | --- |
+| Lecteur | consulter les éléments, les alertes et les rapports |
+| Administrateur | tout le reste : ajouter, mettre en pause, valider, gérer les comptes |
+
+## Architecture
 
 ```
 backend/app/
-  api/        # routes REST (auth, users, monitoring, ...)
-  core/       # config .env, sécurité JWT, logging, scheduler
-  db/         # ORM (models.py), session (SessionLocal)
-  models/     # schémas Pydantic (I/O)
-  services/   # logique métier (users, monitoring, reports, scans)
-  main.py     # entrée FastAPI
+  integrity/   relevé, comparaison, références, chemins sensibles
+  events/      format commun et journal scellé
+  api/         routes REST et WebSocket
+  services/    comptes, éléments surveillés, réseau
+  core/        configuration, jetons, planification, clé d'audit
+  engine.py    démarrage, signe de vie, état de santé
+hids-web/      interface React
+data/          hids.db, audit.key   (à sauvegarder, à ne pas publier)
+logs/          hids.log, events.jsonl, archive/
 ```
 
-**Frontend** (React + Vite + Tailwind)
+Réglages : voir [`.env.example`](.env.example) et `backend/app/core/config.py`.
 
-```
-hids-web/
-  src/pages/        # Dashboard, Surveillance, AlertsLogs, Reports, Settings
-  src/components/   # Sidebar, Topbar, Table, Modals, ...
-  src/context/      # AuthProvider
-  lib/api.js        # appels API
-```
+## Tests
 
-**Données & logs**
-
-```
-data/   -> SQLite (hids.db), jobstore (jobs.db)
-logs/   -> hids.log (+ rotation)
+```bash
+cd backend && pip install -r requirements-dev.txt && python -m pytest
 ```
 
 ---
 
-## 🗂️ Arborescence (extrait)
-
-```
-README.md
-docker-compose.yml
-data/             hids.db, jobs.db
-logs/             hids.log, alerts.log
-backend/
-  Dockerfile
-  app/
-    api/          activity.py, alerts.py, auth.py, ... , users.py, monitoring.py
-    core/         config.py, logging.py, scheduler.py, security.py
-    db/           base.py, models.py, session.py
-    models/       auth.py, user.py, monitoring.py, alerts.py, report.py
-    services/     auth_service.py, user_service.py, monitoring_service.py, ...
-    scripts/      seed_demo.py
-    main.py
-  requirements.txt
-hids-web/
-  src/
-    pages/        Dashboard.jsx, Surveillance.jsx, Connections.jsx, AlertsLogs.jsx, Reports.jsx, Settings.jsx
-    components/   Sidebar.jsx, Topbar.jsx, Table.jsx, ...
-    context/      AuthProvider.jsx
-    lib/          api.js
-  vite.config.js, tailwind.config.js
-```
-
----
-
-## ⚙️ Configuration
-
-Crée un fichier **`.env`** à la racine (ou dans `backend/` selon ton usage Docker) :
-
-```env
-APP_NAME=HIDS-Web API
-JWT_SECRET=change_me_strong_secret
-LOG_LEVEL=INFO
-DATABASE_URL=sqlite:///data/hids.db
-FS_ALLOWLIST=/app/data,/app/logs
-VITE_API_BASE=http://localhost:8000/api
-```
-
-Notes:
-- FS_ALLOWLIST limite /api/fs/list (admin only) a des chemins absolus.
-- VITE_API_BASE definit la base API pour le frontend (Vite / Docker).
-
-> Volumes montés par `docker-compose.yml` : `./data:/app/data` et `./logs:/app/logs`.
-
----
-
-## ▶️ Démarrage rapide (Docker)
-
-```bash
-# build + run API
-docker compose up -d --build
-# frontend (Vite) -> http://localhost:5173
-# logs temps réel
-docker compose logs -f api
-# Swagger UI
-# -> http://localhost:8000/docs
-```
-
-### Créer un **admin initial** (inside container)
-
-```bash
-docker compose exec -it api python - <<'PY'
-from app.services.user_service import create_user
-from app.models.user import UserCreate
-u = create_user(UserCreate(
-    username="admin_Hids",
-    email="admin@local",
-    password="SECRET_RETIRE",
-    is_admin=True
-))
-print("Admin created:", u.username, u.id)
-PY
-```
-
-### Obtenir un **token JWT**
-
-> L’endpoint suit le flux OAuth2 « password », donc **x-www-form-urlencoded**.
-
-```bash
-curl -s -X POST http://localhost:8000/api/auth/login \
-  -H "Content-Type: application/x-www-form-urlencoded" \
-  -d "username=admin_Hids&password=SECRET_RETIRE"
-# {"access_token":"...","token_type":"bearer"}
-```
-
-Exporter le token :
-
-```bash
-export TOKEN="<colle_ici_le_access_token>"
-```
-
----
-
-## 🔌 API – commandes utiles (CLI)
-
-### Profil
-
-```bash
-curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/api/users/me
-```
-
-### Users (admin only)
-
-```bash
-# créer
-curl -X POST http://localhost:8000/api/users \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"username":"alice","email":"a@x.y","password":"SECRET_RETIRE","is_admin":false}'
-
-# lister / détail / update / delete
-curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/api/users
-curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/api/users/2
-curl -X PUT http://localhost:8000/api/users/2 \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"username":"alice2","email":"a2@x.y","is_admin":false}'
-curl -X PUT http://localhost:8000/api/users/2/password \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"new_password":"SECRET_RETIRE"}'
-curl -X DELETE http://localhost:8000/api/users/2 -H "Authorization: Bearer $TOKEN"
-```
-
-### Monitoring – Files / Folders / IPs
-
-```bash
-# Files
-curl -X POST http://localhost:8000/api/monitoring/files \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"path":"/tmp/foo","frequency":"hourly"}'
-curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/api/monitoring/files
-curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/api/monitoring/files/1
-curl -X PUT http://localhost:8000/api/monitoring/files/1 \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"path":"/tmp/bar","frequency":"daily"}'
-curl -X PATCH http://localhost:8000/api/monitoring/files/1/frequency \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"frequency":"weekly"}'
-curl -X DELETE http://localhost:8000/api/monitoring/files/1 -H "Authorization: Bearer $TOKEN"
-
-# Folders
-curl -X POST http://localhost:8000/api/monitoring/folders \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"path":"/var/log","frequency":"weekly"}'
-curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/api/monitoring/folders
-
-# IPs
-curl -X POST http://localhost:8000/api/monitoring/ips \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"ip":"8.8.4.4","hostname":"dns4","frequency":"hourly"}'
-curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/api/monitoring/ips
-```
-
-### Statut / métriques / reports
-
-```bash
-curl http://localhost:8000/api/status
-curl http://localhost:8000/api/metrics
-curl http://localhost:8000/api/reports
-```
-
-### Live Network Monitor (WebSocket)
-
-```bash
-# WS (token dans query string)
-# ws://localhost:8000/ws/network?interval_ms=500&token=$TOKEN
-```
-Note: si le WS est indisponible, l'UI retombe sur /api/network/connections.
-
-### Network Monitor
-
-```bash
-curl -H "Authorization: Bearer $TOKEN" \
-  "http://localhost:8000/api/network/connections?require_running=false"
-```
-Note: les noms de processus peuvent etre null si les permissions OS sont insuffisantes (Windows admin recommande).
-
-
----
-
-## 🌐 Frontend (dev local)
+## Interface (développement)
 
 ```bash
 cd hids-web
-npm install
+npm ci
 VITE_API_BASE=http://localhost:8000/api npm run dev
 # http://localhost:5173
 ```
 
 ---
 
-## 🧪 Débogage rapide
-
-```bash
-docker compose logs -f api
-tail -n 200 logs/hids.log
-sqlite3 data/hids.db ".tables"
-sqlite3 data/hids.db "pragma table_info('monitored_files');"
-```
-
----
-
-## 🗺️ Roadmap courte
-
-* Génération **HTML/PDF** + email des reports
-* Règles d’alerte, notifications, journal d’audit admin
-* Scan “on-demand”, throttling, meilleur filtrage/pagination
-* Migrations (Alembic), durcissement sécurité (2FA, rate-limit)
-
----
-
-## 📄 Licence
+## Licence
 
 MIT

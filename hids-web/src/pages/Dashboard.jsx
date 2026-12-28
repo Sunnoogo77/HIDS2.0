@@ -63,66 +63,30 @@ export default function Dashboard() {
         const t = new Date();
         return new Date(t.getTime() - t.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
     });
-    const [interval, setInterval] = useState("auto");
+    const [interval, setIntervalKey] = useState("auto");
 
     const reload = async () => {
         try {
         // Effacer l'erreur précédente
         setError(null);
         // Appels API pour les métriques, l'activité et les alertes
-        const [m, activityData, alertsData] = await Promise.all([
+        const [m, journal] = await Promise.all([
             api.metrics(token),
-            api.listHidsLog(token, { type: "activity", page: 1, limit: 50 }),
-            api.listHidsLog(token, { type: "alerts", page: 1, limit: 50 }),
+            api.events(token, { limit: 1000 }),
         ]);
         
-        // Combinaison et tri des événements par date
-        const combinedEvents = [
-            ...(activityData?.lines || []),
-            ...(alertsData?.lines || [])
-        ].sort((a, b) => new Date(b.ts) - new Date(a.ts));
-
         // Obtenir l'état du moteur ou utiliser un état de secours
-        let s = null;
-        try { s = await api.fetchJson("/engine/state", { token }); }
-        catch {
-            const mm = m?.monitored ?? {};
-            const f = mm.files ?? { total: 0, active: 0 };
-            const d = mm.folders ?? { total: 0, active: 0 };
-            const ip = mm.ips ?? { total: 0, active: 0 };
-            const derived = (base) => {
-            const stopped = Math.max(0, base.total - base.active);
-            return {
-                total: base.total,
-                active: base.active,
-                paused: 0,
-                stopped,
-                mode: base.active > 0 ? "running" : stopped > 0 ? "stopped" : "paused",
-            };
-            };
-            const fileCounts = derived(f);
-            const folderCounts = derived(d);
-            const ipCounts = derived(ip);
-            const totalActive = fileCounts.active + folderCounts.active + ipCounts.active;
-            const totalStopped = fileCounts.stopped + folderCounts.stopped + ipCounts.stopped;
-            const engineStatus = totalActive > 0 ? "running" : totalStopped > 0 ? "stopped" : "paused";
-            s = {
-            engine: engineStatus,
-            file: fileCounts,
-            folder: folderCounts,
-            ip: ipCounts,
-            };
-        }
+        const s = await api.engineState(token);
         setMetrics(m);
-        setEvents(combinedEvents);
+        setEvents(journal.items);
         setEngine(s);
         } catch (error) {
         console.error("Failed to reload dashboard data:", error);
-        setError("Erreur de chargement des données. Veuillez vérifier la connexion ou les logs du backend.");
+        setError("Erreur de chargement des données. Vérifiez la connexion ou les logs du backend.");
         }
     };
 
-    useEffect(() => { reload().catch(console.error); }, [token]);
+    useEffect(() => { reload().catch(console.error); }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
 
     // Donut (proportions)
     const donutData = useMemo(() => {
@@ -145,14 +109,14 @@ export default function Dashboard() {
         const s = Date.parse(customStart); const e = Date.parse(customEnd);
         endMs = Number.isFinite(e) ? e : Date.now();
         startMs = Number.isFinite(s) ? s : endMs - 2 * 60 * 60 * 1000;
-        if (startMs > endMs) [startMs, endMs] = [endMs - 60 * 60 * 1000, endMs];
+        if (startMs > endMs) startMs = endMs - 60 * 60 * 1000;
         }
         const manual = INTERVALS.find(i => i.key === interval)?.ms ?? null;
         const STEP = manual || pickAutoStep(endMs - startMs);
 
         const table = new Map();
         for (const ev of events) {
-        const t = +new Date(ev.ts || 0); if (!Number.isFinite(t) || t < startMs || t > endMs) continue;
+        const t = +new Date(ev.time || 0); if (!Number.isFinite(t) || t < startMs || t > endMs) continue;
         const b = bucket(t, STEP); table.set(b, (table.get(b) || 0) + 1);
         }
         const out = [];
@@ -212,19 +176,11 @@ export default function Dashboard() {
                     <div className="mb-2 text-sm text-muted">Recent activity</div>
                         <ul className="soft-scroll space-y-2 max-h-96 overflow-auto pr-2">
                             {events.slice(0, 25).map((e, i) => { // Afficher plus d'événements
-                                const when = e?.ts ? new Date(e.ts).toLocaleString() : "—";
+                                const when = e?.time ? new Date(e.time).toLocaleString() : "—";
                                 return (
                                     <li key={i} className="text-sm text-muted flex items-center gap-2">
-                                        {e.level === "WARNING" && (
-                                            <span className="badge bg-yellow-500/20 text-yellow-300">warning</span>
-                                        )}
-                                        {e.level === "INFO" && (
-                                            <span className="badge bg-green-500/20 text-green-300">info</span>
-                                        )}
-                                        {e.level === "ERROR" && (
-                                            <span className="badge bg-red-500 text-white">error</span>
-                                        )}
-                                        <span className="text-white truncate">{e.msg}</span>
+                                        <span className={`badge ${["critical", "high"].includes(e.severity) ? "bg-red-500/30 text-white" : e.severity === "medium" ? "bg-yellow-500/20 text-yellow-300" : "bg-green-500/20 text-green-300"}`}>{e.severity}</span>
+                                        <span className="text-white truncate">{e.message}</span>
                                         <span className="ml-auto flex-none">{when}</span>
                                     </li>
                                 );
@@ -284,7 +240,7 @@ export default function Dashboard() {
                         )}
                         <select
                             value={interval}
-                            onChange={e => setInterval(e.target.value)}
+                            onChange={e => setIntervalKey(e.target.value)}
                             className="bg-panel2 border border-white/10 rounded-md text-sm px-2 py-1 focus:outline-none"
                             title="Aggregation"
                         >
@@ -304,7 +260,7 @@ export default function Dashboard() {
                         <YAxis allowDecimals={false} />
                         <Tooltip
                             labelFormatter={(v) => new Date(v).toLocaleString()}
-                            formatter={(val) => [val, "alerts"]}
+                            formatter={(val) => [val, "events"]}
                         />
                         <Line type="monotone" dataKey="count" dot={false} />
                         <Brush

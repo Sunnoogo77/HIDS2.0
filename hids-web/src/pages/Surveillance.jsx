@@ -3,7 +3,15 @@ import { useEffect, useState } from "react";
 import { useAuth } from "../context/AuthProvider";
 import { api } from "../lib/api";
 import IconButton from "../components/IconButton";
-import { Pencil, ScanLine, Trash2, Upload } from "lucide-react";
+import IntegrityPanel from "../components/IntegrityPanel";
+import { History, Pencil, ScanLine, Trash2, Upload } from "lucide-react";
+
+const INTEGRITY_TONE = {
+  ok: "bg-emerald-500/20 text-emerald-300",
+  changed: "bg-red-500/20 text-red-300",
+  missing: "bg-red-500/20 text-red-300",
+  error: "bg-amber-500/20 text-amber-300",
+};
 
 const FREQS = ["minutely", "hourly", "daily", "weekly"];
 
@@ -276,7 +284,10 @@ function AddIpModal({ open, onClose, onSave }) {
     Page
 -------------------------------------------------------------- */
 export default function Surveillance() {
-  const { token } = useAuth();
+  const { token, user } = useAuth();
+  const isAdmin = !!user?.is_admin;
+  const [error, setError] = useState("");
+  const [detail, setDetail] = useState(null);
   const [tab, setTab] = useState("files"); // 'files' | 'folders' | 'ips'
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -333,12 +344,18 @@ export default function Surveillance() {
   }, [tab, token]);
 
   const onScan = async (id) => {
-    await scanners[tab](id).catch(console.error);
+    try {
+      await scanners[tab](id);
+      // L'analyse se fait en arrière-plan : on relit l'état juste après.
+      setTimeout(reload, 1000);
+    } catch (e) {
+      setError(e.message);
+    }
   };
 
   const onDelete = async (id) => {
-    if (!confirm("Delete item?")) return;
-    await deleters[tab](id).catch(console.error);
+    if (!confirm("Stop watching this item? Its history and references are kept.")) return;
+    await deleters[tab](id).catch((e) => setError(e.message));
     await reload();
   };
 
@@ -352,7 +369,7 @@ export default function Surveillance() {
       setEditing(null);
       await reload();
     } catch (e) {
-      console.error("update failed", e);
+      setError(e.message);
     }
   };
 
@@ -363,30 +380,33 @@ export default function Surveillance() {
   };
 
   const submitAddFile = async ({ path, frequency }) => {
+    setError("");
     try {
       await creators.files({ path, frequency, status: "active" });
       setOpenAddFile(false);
       await reload();
     } catch (e) {
-      console.error("create file failed", e);
+      setError(e.message);
     }
   };
   const submitAddFolder = async ({ path, frequency }) => {
+    setError("");
     try {
       await creators.folders({ path, frequency, status: "active" });
       setOpenAddFolder(false);
       await reload();
     } catch (e) {
-      console.error("create folder failed", e);
+      setError(e.message);
     }
   };
   const submitAddIp = async ({ ip, hostname, frequency }) => {
+    setError("");
     try {
       await creators.ips({ ip, hostname, frequency, status: "active" });
       setOpenAddIp(false);
       await reload();
     } catch (e) {
-      console.error("create ip failed", e);
+      setError(e.message);
     }
   };
 
@@ -410,34 +430,40 @@ export default function Surveillance() {
 
         <button
           onClick={openAdd}
-          className="px-3 py-1.5 rounded-md border border-white/10 bg-panel2 hover:bg-panel transition"
+          disabled={!isAdmin}
+          className="disabled:opacity-50 px-3 py-1.5 rounded-md border border-white/10 bg-panel2 hover:bg-panel transition"
         >
           + Add
         </button>
       </div>
+
+      {error && (
+        <div className="rounded-md bg-red-500/20 px-3 py-2 text-sm text-red-300" role="alert">{error}</div>
+      )}
 
       {/* Table */}
       <div className="card p-0 overflow-hidden">
         <table className="w-full text-sm">
           <thead className="bg-white/5 text-muted">
             <tr>
-              <th className="text-left px-4 py-3 w-[45%]">Path / IP</th>
-              <th className="text-left px-4 py-3 w-[20%]">Frequency</th>
-              <th className="text-left px-4 py-3 w-[15%]">Status</th>
+              <th className="text-left px-4 py-3 w-[40%]">Path / IP</th>
+              <th className="text-left px-4 py-3 w-[12%]">Frequency</th>
+              <th className="text-left px-4 py-3 w-[13%]">Status</th>
+              <th className="text-left px-4 py-3 w-[15%]">Integrity</th>
               <th className="text-right px-4 py-3 w-[20%]">Actions</th>
             </tr>
           </thead>
           <tbody>
             {loading && (
               <tr>
-                <td colSpan={4} className="px-4 py-6 text-muted">
+                <td colSpan={5} className="px-4 py-6 text-muted">
                   Loading…
                 </td>
               </tr>
             )}
             {!loading && rows.length === 0 && (
               <tr>
-                <td colSpan={4} className="px-4 py-6 text-muted">
+                <td colSpan={5} className="px-4 py-6 text-muted">
                   No data
                 </td>
               </tr>
@@ -469,7 +495,18 @@ export default function Surveillance() {
 
                   </td>
                   <td className="px-4 py-3">
+                    <span className={`badge ${INTEGRITY_TONE[it.integrity] || "text-muted"}`} title={it.last_error || ""}>
+                      {it.integrity || (it.last_status?.is_active ? "connected" : "not connected")}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3">
                     <div className="flex justify-end gap-2">
+                      {it.path && (
+                        <IconButton title="Changes and history" onClick={() => setDetail(it)}>
+                          <History size={16} />
+                        </IconButton>
+                      )}
+                      {isAdmin && <>
                       <IconButton title="Edit" onClick={() => openEdit(it)}>
                         <Pencil size={16} />
                       </IconButton>
@@ -479,6 +516,7 @@ export default function Surveillance() {
                       <IconButton title="Delete" onClick={() => onDelete(it.id)}>
                         <Trash2 size={16} />
                       </IconButton>
+                      </>}
                     </div>
                   </td>
                 </tr>
@@ -486,6 +524,17 @@ export default function Surveillance() {
           </tbody>
         </table>
       </div>
+
+      {detail && (
+        <IntegrityPanel
+          token={token}
+          kind={tab}
+          item={detail}
+          isAdmin={isAdmin}
+          onClose={() => setDetail(null)}
+          onChanged={reload}
+        />
+      )}
 
       {/* Modals */}
       <EditFrequencyModal

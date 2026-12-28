@@ -1,37 +1,13 @@
-# fastapi>=0.95.0
-# uvicorn[standard]>=0.22.0
-# sqlalchemy>=1.4.0
-# pydantic<2.0.0
-# pydantic-settings>=1.0.0
-# python-dotenv>=0.21.0
-
-
-# # -------------------------
-# fastapi>=0.95.0
-# uvicorn[standard]>=0.22.0
-# sqlalchemy>=1.4
-# python-dotenv>=0.21
-# pydantic<2.0.0
-# # pydantic-settings>=1.0.0
-# # passlib[bcrypt]>=1.7.4
-# passlib>=1.7.4
-# bcrypt>=4.1.2
-# python-jose[cryptography]>=3.3.0
-# email-validator>=1.1.3
-# python-multipart>=0.0.7
-# APScheduler>=3.10
-
-# -------------------------
-fastapi==0.104.1
-uvicorn==0.24.0
-sqlalchemy==2.0.23
-apscheduler==3.10.4
-python-multipart==0.0.6
-python-jose[cryptography]==3.3.0
-passlib[bcrypt]==1.7.4
-# AJOUTEZ CES LIGNES :
-psutil==5.9.6
-pydantic==1.10.12
-pydantic[email]
-pytest==8.2.2
-httpx==0.27.0
+# Dépendances directes, figées : une installation d'aujourd'hui et une de
+# l'an prochain doivent donner le même résultat (voir docs/AUDIT.md, F-01).
+fastapi==0.169.1
+uvicorn==0.58.0
+websockets==17.4
+sqlalchemy==2.1.10
+apscheduler==3.11.4
+python-multipart==0.0.37
+pyjwt==2.15.1
+bcrypt==5.1.0
+psutil==7.2.2
+pydantic==2.14.4
+pydantic-settings==2.16.4

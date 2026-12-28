@@ -35,12 +35,13 @@ const IconButton = ({ title, onClick, children, disabled=false }) => (
 );
 
 /* ---------- Modal: Add / Edit password ---------- */
-function UserModal({ open, mode, user, onClose, onSave, disabled }) {
+function UserModal({ open, mode, user, isSelf, onClose, onSave, disabled }) {
     const [username, setUsername] = useState(user?.username || "");
     const [email, setEmail] = useState(user?.email || "");
     const [isAdmin, setIsAdmin] = useState(!!user?.is_admin);
     const [password, setPassword] = useState("");
     const [confirm, setConfirm] = useState("");
+    const [current, setCurrent] = useState("");
 
     useEffect(() => {
         if (open) {
@@ -49,6 +50,7 @@ function UserModal({ open, mode, user, onClose, onSave, disabled }) {
         setIsAdmin(!!user?.is_admin);
         setPassword("");
         setConfirm("");
+        setCurrent("");
         }
     }, [open, user]);
 
@@ -57,12 +59,12 @@ function UserModal({ open, mode, user, onClose, onSave, disabled }) {
     const canSave =
         !disabled &&
         ((mode === "add" && username && email && password && password === confirm) ||
-        (mode === "edit" && password && password === confirm));
+        (mode === "edit" && password && password === confirm && (!isSelf || current)));
 
     const submit = () => {
         if (!canSave) return;
         if (mode === "add") onSave({ username, email, password, is_admin: isAdmin });
-        else onSave({ password });
+        else onSave({ password, currentPassword: current });
     };
 
     return (
@@ -106,8 +108,20 @@ function UserModal({ open, mode, user, onClose, onSave, disabled }) {
                 </>
             )}
 
+            {mode === "edit" && isSelf && (
+                <div className="grid gap-1.5">
+                    <label className="text-xs text-muted">Current password</label>
+                    <input
+                    type="password"
+                    className="bg-panel2 border border-white/10 rounded-md px-3 py-2 disabled:opacity-50"
+                    value={current}
+                    onChange={e=>setCurrent(e.target.value)}
+                    disabled={disabled}
+                    />
+                </div>
+            )}
             <div className="grid gap-1.5">
-                <label className="text-xs text-muted">New password</label>
+                <label className="text-xs text-muted">New password (12 characters or more)</label>
                 <input
                 type="password"
                 className="bg-panel2 border border-white/10 rounded-md px-3 py-2 disabled:opacity-50"
@@ -267,30 +281,6 @@ export default function Settings() {
     };
     useEffect(() => { if (tab==="machines") refreshMachines(); }, [tab]); // eslint-disable-line
 
-    // const startAll = async () => {
-    //     setMState("loading");
-    //     try { await api.startAll(token); await refreshMachines(); }
-    //     catch { setMState("stopped"); }
-    // };
-    // const stopAll = async () => {
-    //     setMState("loading");
-    //     try { await api.stopAll(token); await refreshMachines(); }
-    //     catch { setMState("running"); }
-    // };
-    // const stopAll = async () => {
-    //     console.log("CLICK stopAll, token=", token);  // <---
-    //     setMState("loading");
-    //     try {
-    //         console.log("API CALL stopAll...");
-    //         await api.stopAll(token);
-    //         console.log("API CALL OK");
-    //         await refreshMachines();
-    //     } catch (e) {
-    //         console.error("Erreur stopAll:", e);
-    //         setMState("running");
-    //     }
-    // };
-
     const startAll = async () => {
         setMState("loading");
         try {
@@ -308,12 +298,9 @@ export default function Settings() {
     };
 
     const stopAll = async () => {
-        console.log("CLICK stopAll, token=", token);
         setMState("loading");
         try {
-            console.log("API CALL stopAll...");
             await api.stopAll(token);
-            console.log("API CALL OK");
             // Attendre un peu puis rafraîchir
             setTimeout(() => {
                 refreshMachines().catch(console.error);
@@ -326,54 +313,17 @@ export default function Settings() {
             }, 500);
         }
     };
-    // const stopAll = async () => {
-    //     setMState("loading");
-    //     try {
-    //         await Promise.all([
-    //         api.fetchJson("/engine/file/stop-all", { method: "POST", token }),
-    //         api.fetchJson("/engine/folder/stop-all", { method: "POST", token }),
-    //         api.fetchJson("/engine/ip/stop-all", { method: "POST", token }),
-    //         ]);
-    //         // Forcer directement l'état en "stopped"
-    //         setMState("stopped");
-    //         // Puis re-synchroniser avec le backend
-    //         setTimeout(() => {
-    //         refreshMachines().catch(console.error);
-    //         }, 1000);
-    //     } catch (e) {
-    //         console.error("Erreur stopAll:", e);
-    //         setMState("running");
-    //     }
-    // };
-
-
-
-
-    /* Logs purge (inchangé pour l’instant) */
-    const [logType, setLogType] = useState("activity");
-    const [level, setLevel] = useState("");
-    const [from, setFrom] = useState("");
-    const [to, setTo] = useState("");
-    const [lMsg, setLMsg] = useState(null);
-    const purge = async () => {
-        if (!window.confirm("Are you sure you want to purge logs with the selected filters? This action cannot be undone.")) {
-            return;
-        }
-        setLMsg(null);
-        try { await api.purgeHidsLog(token, { type: logType, level: level || undefined, from: from || undefined, to: to || undefined }); setLMsg({ type:"success", text:"Logs purged" }); }
-        catch (e) { setLMsg({ type:"error", text: e?.body?.detail || "Purge failed" }); }
-    };
-    const clearAllOfType = async () => {
-        if (!window.confirm(`Are you sure you want to clear ALL ${logType} logs? This action cannot be undone.`)) {
-            return;
-        }
-        setLMsg(null);
+    /* Journal : contrôle d'intégrité. Il ne s'efface pas depuis l'interface. */
+    const [check, setCheck] = useState(null);
+    const [health, setHealth] = useState(null);
+    const [checking, setChecking] = useState(false);
+    const runCheck = async () => {
+        setChecking(true);
         try {
-            await api.clearHidsLog(token, { type: logType });
-            setLMsg({ type:"success", text:`All ${logType} logs cleared.` });
-        } catch (e) {
-            setLMsg({ type:"error", text: e?.body?.detail || "Clear failed" });
-        }
+            const [v, h] = await Promise.all([api.verify(token), api.health(token)]);
+            setCheck(v); setHealth(h);
+        } catch (e) { setCheck({ ok: false, message: e.message }); }
+        finally { setChecking(false); }
     };
 
     return (
@@ -387,7 +337,7 @@ export default function Settings() {
 
             <div className="flex items-center justify-between">
                 <div className="flex gap-2">
-                {["users","machines","logs"].map(t => (
+                {["users","machines","journal"].map(t => (
                     <button key={t}
                     onClick={()=>setTab(t)}
                     className={`px-3 py-1.5 rounded-md border capitalize ${tab===t ? "bg-panel2 border-white/10" : "bg-panel/50 border-white/5"}`}>
@@ -503,7 +453,7 @@ export default function Settings() {
                     </div>
 
                     <UserModal
-                        open={modal.open}
+isSelf={modal.user?.username === user?.username}                         open={modal.open}
                         mode={modal.mode}
                         user={modal.user}
                         onClose={()=>setModal({ open:false, mode:"add", user:null })}
@@ -624,58 +574,29 @@ export default function Settings() {
                 </div>
             )}
 
-            {/* LOGS TAB */}
-            {tab==="logs" && (
-                <div className="card p-4 space-y-4">
-                {lMsg && (
-                    <div className={`px-3 py-2 rounded-md ${lMsg.type==="success" ? "bg-emerald-500/20 text-emerald-300" : "bg-red-500/20 text-red-300"}`}>{lMsg.text}</div>
-                )}
-                {!isAdmin && (
-                    <div className="px-3 py-2 rounded-md bg-amber-500/20 text-amber-300">
-                    Viewing only — admin required to purge or clear logs.
-                    </div>
-                )}
-                <div className="grid md:grid-cols-2 gap-4">
-                    <div className="space-y-3">
-                    <div className="text-sm text-muted">Target</div>
-                    <div className="flex flex-wrap gap-2">
-                        <select value={logType} onChange={e=>setLogType(e.target.value)} className="bg-panel2 border border-white/10 rounded-md px-2 py-1">
-                        <option value="activity">Activity logs</option>
-                        <option value="alerts">Alerts logs</option>
-                        </select>
-                        <select value={level} onChange={e=>setLevel(e.target.value)} className="bg-panel2 border border-white/10 rounded-md px-2 py-1">
-                        <option value="">Level: any</option>
-                        <option>INFO</option>
-                        <option>WARNING</option>
-                        <option>ERROR</option>
-                        <option>CRITICAL</option>
-                        </select>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                        <div className="grid gap-1">
-                        <label className="text-xs text-muted">From</label>
-                        <input type="datetime-local" className="bg-panel2 border border-white/10 rounded-md px-2 py-1" value={from} onChange={e=>setFrom(e.target.value)} />
+            {/* JOURNAL TAB */}
+            {tab==="journal" && (
+                <div className="card p-4 space-y-4 text-sm">
+                    <p className="text-muted">
+                        The journal is append-only: no one can erase it from here. Old events are archived
+                        automatically, and the first reference of every item is kept forever.
+                    </p>
+                    <button onClick={runCheck} disabled={!isAdmin || checking} className="btn disabled:opacity-50">
+                        {checking ? "Checking…" : "Verify journal and references"}
+                    </button>
+                    {check && (
+                        <div className={`px-3 py-2 rounded-md ${check.ok ? "bg-emerald-500/20 text-emerald-300" : "bg-red-500/20 text-red-300"}`}>
+                            {check.ok
+                                ? `Intact: ${check.journal.checked} events and ${check.baselines.checked} references verified.`
+                                : `Tampering detected: ${check.message || check.journal.error || check.baselines.errors.join(" ; ")}`}
                         </div>
-                        <div className="grid gap-1">
-                        <label className="text-xs text-muted">To</label>
-                        <input type="datetime-local" className="bg-panel2 border border-white/10 rounded-md px-2 py-1" value={to} onChange={e=>setTo(e.target.value)} />
-                        </div>
-                    </div>
-                    </div>
-
-                    <div className="space-y-3">
-                    <div className="text-sm text-muted">Actions</div>
-                    <div className="flex gap-2">
-                        <button onClick={purge} disabled={!isAdmin} className="px-3 py-1.5 rounded-md bg-red-600/80 hover:bg-red-600 text-white disabled:opacity-50 disabled:cursor-not-allowed">Purge (filters)</button>
-                        <button onClick={clearAllOfType} disabled={!isAdmin} className="px-3 py-1.5 rounded-md bg-red-900/60 hover:bg-red-900 text-white disabled:opacity-50 disabled:cursor-not-allowed">Clear ALL of type</button>
-                    </div>
-                    <div className="text-xs text-muted">
-                        Purge supprime les lignes qui correspondent aux filtres (type, level, période).
-                        Clear supprime <b>tout</b> pour le type choisi.
-                    </div>
-                    </div>
-                </div>
+                    )}
+                    {health && !health.ok && (
+                        <ul className="px-3 py-2 rounded-md bg-amber-500/20 text-amber-300 space-y-1">
+                            {health.failing.map(i => <li key={`f${i.kind}${i.id}`}>{i.target}: {i.error}</li>)}
+                            {health.overdue.map(i => <li key={`o${i.kind}${i.id}`}>{i.target}: scan overdue</li>)}
+                        </ul>
+                    )}
                 </div>
             )}
             </div>
