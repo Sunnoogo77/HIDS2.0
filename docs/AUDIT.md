@@ -65,7 +65,7 @@ connecter.
 
 | Limite | Pourquoi | Où la traiter |
 | --- | --- | --- |
-| Un attaquant root sur la machine peut lire la clé, tout réécrire et resceller. | Un HIDS local ne peut pas s'en protéger seul. | Agents et export : une copie hors de la machine |
+| Un attaquant root sur la machine peut lire la clé, tout réécrire et resceller. | Un HIDS local ne peut pas s'en protéger seul. | Traité si un [export](SIEM.md) est configuré : `verify --copy` compare le journal à la copie du SIEM |
 | Restaurer une ancienne copie complète de la base ne se voit pas. | Même raison. | Idem |
 | Dans Docker, prendre le contrôle du HIDS permet de lire tous les fichiers de la machine, sans pouvoir y écrire. | Tout surveiller demande de tout lire. | [DOCKER.md](DOCKER.md) |
 | Un noyau compromis peut mentir sur le contenu des fichiers. | Limite de tout outil en espace utilisateur. | À expliquer aux étudiants |

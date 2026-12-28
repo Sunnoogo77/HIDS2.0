@@ -164,3 +164,24 @@ class EngineState(Base):
     seal = Column(String, nullable=False, default="")
     heartbeat = Column(UTCDateTime)
     clean_stop = Column(Boolean, nullable=False, default=True)
+
+
+class ExportState(Base):
+    """Avancement de l'export vers une destination : voir app/export/delivery.py."""
+
+    __tablename__ = "export_state"
+
+    name = Column(String, primary_key=True)
+    target = Column(String, nullable=False)
+    # active | removed
+    status = Column(String, nullable=False)
+    # Numéro du dernier événement livré.
+    cursor = Column(Integer, nullable=False)
+    sent = Column(Integer, nullable=False)
+    refused = Column(Integer, nullable=False)
+    # Effacés par la rétention avant d'avoir pu partir.
+    lost = Column(Integer, nullable=False)
+    last_success = Column(UTCDateTime)
+    last_error = Column(String)
+    failing_since = Column(UTCDateTime)
+    alerted = Column(Boolean, nullable=False)

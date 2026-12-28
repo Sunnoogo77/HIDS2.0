@@ -1,0 +1,21 @@
+// Microsoft Sentinel, table CommonSecurityLog (connecteur « CEF via AMA »).
+// Non testées sur un espace Sentinel réel : à valider avant d'en faire des règles.
+
+// 1. Fichier sensible modifié
+CommonSecurityLog
+| where DeviceVendor == "HIDS-Web" and toint(LogSeverity) >= 8
+| project TimeGenerated, DeviceName, DeviceAction, FilePath, FileHash, Message, Techniques = DeviceCustomString3
+
+// 2. Machine silencieuse : trois signes de vie manqués (un toutes les 15 minutes)
+CommonSecurityLog
+| where TimeGenerated > ago(7d) and DeviceVendor == "HIDS-Web"
+| summarize Dernier = max(TimeGenerated) by DeviceName
+| where Dernier < ago(45m)
+
+// 3. Trou dans la numérotation : événement perdu ou retiré
+CommonSecurityLog
+| where TimeGenerated > ago(1d) and DeviceVendor == "HIDS-Web"
+| summarize by DeviceExternalID, DeviceName, Sequence = tolong(DeviceCustomNumber1)
+| sort by DeviceExternalID asc, Sequence asc
+| extend Precedent = iff(prev(DeviceExternalID) == DeviceExternalID, prev(Sequence), long(null))
+| where Sequence > Precedent + 1
