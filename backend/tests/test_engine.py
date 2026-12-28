@@ -46,7 +46,7 @@ def test_health_reports_what_is_not_watched(http, admin, watch, tmp_path):
 def test_ip_is_compared_as_an_address(monkeypatch):
     def conn(ip):
         return SimpleNamespace(raddr=SimpleNamespace(ip=ip, port=443), laddr=None, status="ESTABLISHED")
-    monkeypatch.setattr(ip_monitor.psutil, "net_connections", lambda kind: [conn("10.0.0.15"), conn("::ffff:10.0.0.9")])
+    monkeypatch.setattr(ip_monitor, "net_connections", lambda: [conn("10.0.0.15"), conn("::ffff:10.0.0.9")])
     assert not ip_monitor.connections_with("10.0.0.1")
     assert ip_monitor.connections_with("10.0.0.15")
     assert ip_monitor.connections_with("10.0.0.9")

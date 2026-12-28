@@ -57,3 +57,8 @@ async def invalid_request(_request: Request, exc: RequestValidationError):
 
 for module in (status, auth, users, monitoring, events, metrics, reports, engine_api, export, fs, network, network_ws):
     app.include_router(module.router)
+
+if settings.WEB_DIR:
+    from app.api import web
+
+    app.include_router(web.router)  # en dernier : il répond à tout le reste

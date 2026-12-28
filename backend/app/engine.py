@@ -12,7 +12,7 @@ from app.db.session import read_tx, write_tx
 from app.events import store
 from app.export import config as export_config
 from app.export import delivery
-from app.integrity import audit, scanner
+from app.integrity import audit, hostfs, scanner
 from app.services.ip_monitor import scan_ip
 
 HEARTBEAT_SECONDS = 60
@@ -66,6 +66,7 @@ def _announce_start() -> bool:
 def start() -> None:
     # Lu en premier : mieux vaut ne pas démarrer que croire à tort que le journal est copié.
     exports = export_config.load()
+    hostfs.check_ready()
     migrate()
     interrupted = _announce_start()
     sch = scheduler.get_scheduler()

@@ -15,5 +15,5 @@ Tous les chantiers s'appuient sur [`hids.event/1`](EVENT_FORMAT.md).
 
 - **Export** : `app/export/delivery.py` lit le journal depuis la position retenue par destination (`store.read_after`), archives comprises. Un agent peut réutiliser le type `webhook` pour écrire au serveur central. État pour l'interface : `GET /api/export`.
 - **Agents** : `app/integrity` ne dépend pas de l'API web. Le serveur central doit identifier un événement par `(host.id, seq)`, signaler les trous et garder le sceau d'origine. Les éléments surveillés devront porter un `host_id`.
-- **Docker** : prévoir une racine configurable (`/host`) et retirer ce préfixe des chemins affichés. Attention aux liens absolus, qui se résolvent dans le conteneur.
+- **Docker** (fait, voir [DOCKER.md](DOCKER.md)) : tout accès à un chemin surveillé passe par `app/integrity/hostfs.py`, qui traduit les chemins et suit les liens. Ne jamais ouvrir directement `item.path`.
 - **Pédagogie** : `GET /api/monitoring/catalog` explique pourquoi chaque fichier sensible est visé, avec sa technique MITRE.

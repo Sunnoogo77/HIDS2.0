@@ -9,7 +9,7 @@ from sqlalchemy import select
 from app.core.audit_key import canonical, same, seal
 from app.core.clock import iso, utcnow
 from app.db.models import Baseline
-from app.integrity import diff, fingerprint
+from app.integrity import diff, fingerprint, hostfs
 from app.integrity.fingerprint import Manifest
 
 PARTIAL = "legacy"
@@ -91,7 +91,7 @@ def legacy_matches(kind: str, path: str, reference: Manifest, observed: Manifest
     expected = reference[fingerprint.ROOT]["h"]
     if kind == "file":
         return fingerprint.content_hash(observed) == expected
-    return fingerprint.legacy_folder_hash(path) == expected
+    return fingerprint.legacy_folder_hash(hostfs.locate(path)) == expected
 
 
 def summary(row: Baseline) -> dict:

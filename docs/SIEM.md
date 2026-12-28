@@ -37,6 +37,10 @@ témoin hors de la machine**.
    python -m app.scripts.export status   # ce qui est parti, ce qui attend
    ```
 
+Dans Docker, le dossier `data/` du dépôt est déjà monté : placez-y `export.json`, les
+certificats et les secrets (`secret_file`), puis utilisez `docker compose exec hids hids
+export test`. `localhost` y désigne le conteneur : donnez le nom ou l'adresse du SIEM.
+
 Au premier envoi, tout le journal part (`"start": "now"` pour ne prendre que la suite).
 L'état est aussi visible par un administrateur sur `GET /api/export`.
 
@@ -133,6 +137,8 @@ Exportez les événements du SIEM, un objet JSON par ligne, puis comparez :
 ```bash
 python -m app.scripts.verify --copy evenements-du-siem.jsonl
 ```
+
+Dans Docker : `docker compose exec -T hids hids verify --copy - < evenements-du-siem.jsonl`.
 
 Chaque événement part avec son sceau. La commande signale les événements **réécrits**
 depuis leur envoi, ceux qui ont **disparu** du journal local, et le retour à une **ancienne

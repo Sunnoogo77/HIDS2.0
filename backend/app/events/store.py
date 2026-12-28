@@ -20,8 +20,9 @@ from app.core.logging import event_logger, logger
 from app.db.models import EngineState, EventRow
 from app.db.session import read_tx, write_tx
 from app.events.schema import ALERT_LEVEL, MAX_CHANGES, SEVERITIES, Agent, Event, Host, printable
+from app.integrity import hostfs
 
-HOST_NAME = settings.HOST_NAME or socket.gethostname()
+HOST_NAME = settings.HOST_NAME or hostfs.hostname() or socket.gethostname()
 ARCHIVE_DIR = settings.LOG_DIR / "archive"
 
 # Destinataires des événements validés. Un sink est appelé dans l'ordre du

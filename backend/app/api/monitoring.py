@@ -6,7 +6,7 @@ from app.db.models import User
 from app.db.session import read_tx
 from app.events import store
 from app.events.schema import printable
-from app.integrity import baselines, diff, fingerprint, scanner, sensitive
+from app.integrity import baselines, diff, fingerprint, hostfs, scanner, sensitive
 from app.models.monitoring import (
     AcceptRequest, FrequencyUpdate, IPItemCreate, IPItemRead, PathItemCreate, PathItemRead, StatusUpdate,
 )
@@ -41,7 +41,7 @@ def _add_common_routes(plural: str, kind: str, create_model, read_model) -> None
             return service.add_item(kind, data, actor(request, admin))
         except service.AlreadyMonitored as exc:
             raise HTTPException(409, str(exc)) from None
-        except ValueError as exc:
+        except (ValueError, hostfs.NotMounted) as exc:
             raise HTTPException(400, str(exc)) from None
 
     @router.get(f"/{plural}/{{item_id}}", response_model=read_model, name=f"read_{kind}")

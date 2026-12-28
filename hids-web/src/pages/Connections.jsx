@@ -32,13 +32,12 @@ const applyDelta = (prev, { added = [], updated = [], removed = [] } = {}) => {
 };
 
 const buildWsUrl = (intervalMs) => {
-  const base = import.meta.env.VITE_API_BASE || "";
-  if (base) {
-    const wsBase = base.replace(/^http/, "ws").replace(/\/api\/?$/, "");
-    return `${wsBase}/ws/network?interval_ms=${intervalMs}`;
-  }
-  const scheme = window.location.protocol === "https:" ? "wss" : "ws";
-  return `${scheme}://${window.location.host}/ws/network?interval_ms=${intervalMs}`;
+  // VITE_API_BASE peut être une adresse complète ou, dans l'image Docker, « /api ».
+  const url = new URL(import.meta.env.VITE_API_BASE || "/", window.location.href);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  url.pathname = "/ws/network";
+  url.search = `?interval_ms=${intervalMs}`;
+  return url.href;
 };
 
 export default function Connections() {

@@ -44,6 +44,12 @@ class Settings(BaseSettings):
     ALLOWED_ORIGINS: str = "http://localhost:5173,http://localhost:3000"
     FS_ALLOWLIST: str = ""
 
+    # --- Conteneur ---
+    # Où la machine à surveiller est montée. Vide : le HIDS tourne directement dessus.
+    HOST_ROOT: str = Field("", alias="HIDS_HOST_ROOT")
+    # Interface compilée à servir. Vide : API seule.
+    WEB_DIR: str = Field("", alias="HIDS_WEB_DIR")
+
     # --- Identité de la machine (portée par chaque événement) ---
     HOST_NAME: str = Field("", alias="HIDS_HOST_NAME")
 

@@ -67,8 +67,8 @@ connecter.
 | --- | --- | --- |
 | Un attaquant root sur la machine peut lire la clé, tout réécrire et resceller. | Un HIDS local ne peut pas s'en protéger seul. | Traité si un [export](SIEM.md) est configuré : `verify --copy` compare le journal à la copie du SIEM |
 | Restaurer une ancienne copie complète de la base ne se voit pas. | Même raison. | Idem |
-| Dans Docker, seuls les fichiers du conteneur sont visibles. | Il faut monter le système hôte. | Chantier Docker |
+| Dans Docker, prendre le contrôle du HIDS permet de lire tous les fichiers de la machine, sans pouvoir y écrire. | Tout surveiller demande de tout lire. | [DOCKER.md](DOCKER.md) |
 | Un noyau compromis peut mentir sur le contenu des fichiers. | Limite de tout outil en espace utilisateur. | À expliquer aux étudiants |
 | Une modification entre deux analyses est vue après coup, une minute au mieux. | Analyse périodique. | Agent : inotify ou fanotify |
 | Le jeton reste dans le `localStorage` du navigateur. | Le changer touche toute l'interface. | Refonte de l'interface |
-| Pas de double authentification, pas de TLS intégré. | Hors périmètre. | Docker : proxy TLS |
+| Pas de double authentification ; TLS par un proxy (fourni pour Docker). | Hors périmètre. | [DOCKER.md](DOCKER.md) |
