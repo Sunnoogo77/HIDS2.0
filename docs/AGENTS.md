@@ -32,7 +32,8 @@ arrêter l'agent, mais son silence est une alerte. Ce qui est parti ne se repren
 Il faut Python 3.9 ou plus, rien d'autre. Le serveur doit être joignable en HTTPS :
 voir [DOCKER.md](DOCKER.md#https-et-accès-par-le-réseau).
 
-1. Un administrateur crée une invitation. Elle sert une fois et expire en une heure :
+1. Un administrateur crée une invitation, avec `hids enroll srv-web-01` ([TERMINAL.md](TERMINAL.md))
+   ou par l'API. Elle sert une fois et expire en une heure :
 
    ```bash
    curl -X POST https://hids.exemple.fr/api/hosts/enroll \

@@ -6,8 +6,8 @@ import os
 import platform
 import socket
 from pathlib import Path
-from urllib.parse import urlsplit
 
+from app.core import http_client
 from app.core.config import settings
 from app.integrity import hostfs
 
@@ -47,14 +47,10 @@ def load() -> dict | None:
 
 
 def check_server(url: str, allow_plaintext: bool) -> str:
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.query:
-        raise AgentError("adresse du serveur attendue sous la forme https://hids.exemple.fr")
-    local = parts.hostname in ("localhost", "127.0.0.1", "::1")
-    if parts.scheme == "http" and not local and not allow_plaintext:
-        raise AgentError("sans HTTPS, la clé de l'agent et la liste de vos fichiers circuleraient en clair. "
-                         "Utilisez https://, ou --allow-plaintext sur un réseau d'exercice")
-    return url.rstrip("/")
+    try:
+        return http_client.check_server(url, allow_plaintext, "la clé de l'agent et la liste de vos fichiers")
+    except http_client.BadServer as exc:
+        raise AgentError(str(exc)) from exc
 
 
 def host_name() -> str:

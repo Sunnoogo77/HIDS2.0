@@ -16,6 +16,7 @@ APP = Path(__file__).resolve().parent.parent
 FILES = {
     "app/core/config.py": APP / "agent/settings.py",
     "app/core/audit_key.py": APP / "core/audit_key.py",
+    "app/core/http_client.py": APP / "core/http_client.py",
     "app/integrity/fingerprint.py": APP / "integrity/fingerprint.py",
     "app/integrity/hostfs.py": APP / "integrity/hostfs.py",
     **{f"app/agent/{name}.py": APP / f"agent/{name}.py"
@@ -28,11 +29,13 @@ def version() -> str:
     return re.search(r'VERSION: str = "([^"]+)"', (APP / "core/config.py").read_text(encoding="utf-8"))[1]
 
 
-def build() -> bytes:
-    sources = {name: path.read_bytes() for name, path in FILES.items()}
-    sources.update({f"{package}/__init__.py": b"" for package in ("app", "app/agent", "app/core", "app/integrity")})
-    sources["app/agent/version.py"] = f'VERSION = "{version()}"\n'.encode()
-    sources["__main__.py"] = b"from app.agent.main import main\n\nraise SystemExit(main())\n"
+def pack(files: dict[str, Path], version_file: str, main: str) -> bytes:
+    """Archive exécutable faite de `files`. `main` : module dont la fonction `main` est lancée."""
+    sources = {name: path.read_bytes() for name, path in files.items()}
+    packages = {"/".join(name.split("/")[:depth]) for name in files for depth in range(1, name.count("/") + 1)}
+    sources.update({f"{package}/__init__.py": b"" for package in packages})
+    sources[version_file] = f'VERSION = "{version()}"\n'.encode()
+    sources["__main__.py"] = f"from {main} import main\n\nraise SystemExit(main())\n".encode()
     out = io.BytesIO()
     out.write(b"#!/usr/bin/env python3\n")
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -42,6 +45,10 @@ def build() -> bytes:
             info.compress_type = zipfile.ZIP_DEFLATED
             archive.writestr(info, sources[name])
     return out.getvalue()
+
+
+def build() -> bytes:
+    return pack(FILES, "app/agent/version.py", "app.agent.main")
 
 
 if __name__ == "__main__":

@@ -103,6 +103,11 @@ def main():
     changes = http(folder + "/changes", token=token)["changes"]
     check("détail exact", {(c["path"], c["change"]) for c in changes} >= {("conf", "modified"), ("intrus", "added")}, changes)
 
+    seen = run("exec", "-T", "-e", "HIDS_USERNAME=test", "-e", f"HIDS_PASSWORD={PASSWORD}", "hids", "hids", "cli", "status",
+               check=False)
+    check("version terminal : code 1 et dossier à examiner", seen.returncode == 1 and "lien" in seen.stdout,
+          seen.stdout + seen.stderr)
+
     me = run("exec", "-T", "hids", "sh", "-c", "grep -E '^(Uid|CapEff|NoNewPrivs)' /proc/1/status").stdout.split()
     check("processus non root, un seul droit", me[1] == "10001" and int(me[6], 16) == 4 and me[8] == "1", me)
     for path in ("/host/etc/shadow", f"/host{target}/conf", "/app/app/main.py"):

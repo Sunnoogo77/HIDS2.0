@@ -29,6 +29,7 @@ docker exec -it hids hids create-admin --username alice
 | --- | --- |
 | `hids create-admin --username NOM [--reset-password]` | crée un compte ou change son mot de passe |
 | `hids verify` | contrôle les sceaux du journal et des références |
+| `hids cli [COMMANDE]` | tableau de bord et commandes : [TERMINAL.md](TERMINAL.md) |
 | `hids agent` | surveille cette machine pour un autre serveur : [AGENTS.md](AGENTS.md) |
 
 ## Comment le conteneur voit la machine

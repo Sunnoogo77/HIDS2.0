@@ -8,7 +8,7 @@ Tous les chantiers s'appuient sur [`hids.event/1`](EVENT_FORMAT.md).
 | 1 | **Export SIEM** : fait, voir [SIEM.md](SIEM.md) | cet audit | Docker |
 | 2 | **Agents** : fait, voir [AGENTS.md](AGENTS.md) | Docker, et la file d'attente de l'export | Interface |
 | 2 | **Interface web** : refonte, volet pédagogique, vue par machine | cet audit ; vue par machine avec `GET /api/hosts` | Agents |
-| 3 | **Terminal** : consultation et validation via l'API | API des agents | |
+| 3 | **Terminal** : fait, voir [TERMINAL.md](TERMINAL.md) | API des agents | |
 | 4 | **README et démonstrations** | tout le reste | |
 
 ## Points d'appui dans le code

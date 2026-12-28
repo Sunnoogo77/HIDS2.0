@@ -10,7 +10,7 @@ fichiers et dossiers sensibles, la compare régulièrement, et raconte ce qui a 
 * **On apprend pourquoi.** Chaque fichier sensible connu est relié à la technique
   d'attaque MITRE ATT&CK qui le vise.
 
-À lire : [l'audit de sécurité](docs/AUDIT.md) · [le format des événements](docs/EVENT_FORMAT.md) · [l'export vers un SIEM](docs/SIEM.md) · [Docker](docs/DOCKER.md) · [plusieurs machines](docs/AGENTS.md) · [la suite](docs/PLAN.md)
+À lire : [l'audit de sécurité](docs/AUDIT.md) · [le format des événements](docs/EVENT_FORMAT.md) · [l'export vers un SIEM](docs/SIEM.md) · [Docker](docs/DOCKER.md) · [plusieurs machines](docs/AGENTS.md) · [le terminal](docs/TERMINAL.md) · [la suite](docs/PLAN.md)
 
 ---
 
@@ -37,6 +37,15 @@ uvicorn app.main:app --port 8000
 ```
 
 Un compte sans droits `root` ne lit pas tout : les fichiers illisibles sont signalés.
+
+## Dans le terminal
+
+```bash
+docker compose exec hids hids cli                  # tableau de bord plein écran
+docker compose exec hids hids cli learn ssh        # rejoue une attaque
+```
+
+Installation sur votre ordinateur, commandes et scripts : [docs/TERMINAL.md](docs/TERMINAL.md).
 
 ## Mise à jour depuis la 2.0
 
@@ -92,6 +101,7 @@ backend/app/
   services/    comptes, éléments surveillés, réseau
   core/        configuration, jetons, planification, clé d'audit
   agent/       programme installé sur les machines distantes
+  cli/         version terminal : commandes et tableau de bord
   engine.py    démarrage, signe de vie, état de santé
 hids-web/      interface React
 docker/        commande de l'image, HTTPS, test de l'image
