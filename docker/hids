@@ -1,0 +1,59 @@
+#!/bin/sh
+# Commande unique de l'image : hids serve | create-admin | verify | health
+#
+# Le conteneur démarre en root, puis ce script abandonne ce compte. Il ne garde
+# qu'un droit : lire tous les fichiers (CAP_DAC_READ_SEARCH), jamais y écrire.
+set -eu
+umask 027
+cd /app
+
+usage="usage : hids serve | create-admin --username NOM | verify | health"
+DAC_READ_SEARCH=4 # bit 2 du masque des capacités
+
+can_read_all() {
+    caps=$(sed -n 's/^CapBnd:[[:space:]]*//p' /proc/self/status)
+    [ $((0x$caps & DAC_READ_SEARCH)) -ne 0 ]
+}
+
+if [ "$(id -u)" = 0 ]; then
+    for dir in data logs; do
+        # Dossier de la machine monté ici, ou volume venu d'une version qui tournait en root.
+        if [ -n "$(find "$dir" ! -user hids -print -quit)" ]; then
+            chown -R hids:hids "$dir" || {
+                echo "hids : /app/$dir doit appartenir à l'utilisateur 10001 (sudo chown -R 10001:10001 …)" >&2
+                exit 1
+            }
+        fi
+    done
+    if can_read_all; then
+        exec setpriv --reuid=hids --regid=hids --clear-groups \
+            --inh-caps=-all,+dac_read_search --ambient-caps=-all,+dac_read_search "$0" "$@"
+    fi
+    [ "${1:-}" != serve ] ||
+        echo "hids : sans --cap-add DAC_READ_SEARCH, les fichiers protégés (/etc/shadow…) seront illisibles" >&2
+    exec setpriv --reuid=hids --regid=hids --clear-groups "$0" "$@"
+fi
+
+if [ -z "${JWT_SECRET:-}" ]; then
+    # `ln` échoue si le fichier existe : deux démarrages simultanés gardent le même secret.
+    if [ ! -s data/jwt.secret ]; then
+        tmp=$(mktemp data/.jwt.XXXXXX)
+        python -c 'import secrets; print(secrets.token_hex(32))' >"$tmp"
+        ln "$tmp" data/jwt.secret 2>/dev/null || true
+        rm -f "$tmp"
+    fi
+    JWT_SECRET=$(cat data/jwt.secret)
+    export JWT_SECRET
+fi
+
+command=${1:-}
+[ $# -eq 0 ] || shift
+case $command in
+    # Un seul processus : le planificateur et le journal vivent dedans.
+    serve) exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --no-server-header "$@" ;;
+    create-admin) exec python -m app.scripts.create_admin "$@" ;;
+    verify) exec python -m app.scripts.verify "$@" ;;
+    health) exec python -c "import json, urllib.request as u
+assert json.load(u.urlopen('http://127.0.0.1:8000/api/status', timeout=4))['status'] == 'ok'" ;;
+    *) echo "$usage" >&2; exit 2 ;;
+esac

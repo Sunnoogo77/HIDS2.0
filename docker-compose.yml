@@ -1,37 +1,42 @@
-# Environnement local. L'image publiable et l'accès aux fichiers de l'hôte sont
-# traités à part : sans montage, ce conteneur ne voit que ses propres fichiers.
+# Surveille la machine qui fait tourner Docker. Voir docs/DOCKER.md.
 services:
-  api:
-    build: ./backend
+  hids:
+    image: "${HIDS_IMAGE:-hids-web}"
+    build: .
     environment:
-      JWT_SECRET: "${JWT_SECRET:?JWT_SECRET manquant, voir .env.example}"
-      LOG_LEVEL: "${LOG_LEVEL:-INFO}"
-      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-http://localhost:5173}"
-      FS_ALLOWLIST: "${FS_ALLOWLIST:-}"
-      HIDS_HOST_NAME: "${HIDS_HOST_NAME:-}"
+      # Vide : généré au premier démarrage dans data/jwt.secret.
+      JWT_SECRET: "${JWT_SECRET:-}"
       HIDS_AUDIT_KEY: "${HIDS_AUDIT_KEY:-}"
+      # Vide : /etc/hostname de la machine.
+      HIDS_HOST_NAME: "${HIDS_HOST_NAME:-}"
+      FS_ALLOWLIST: "${FS_ALLOWLIST:-}"
+      LOG_LEVEL: "${LOG_LEVEL:-INFO}"
       HIDS_ENABLE_DOCS: "${HIDS_ENABLE_DOCS:-false}"
+      HIDS_LOG_MAX_MB: "${HIDS_LOG_MAX_MB:-10}"
+      HIDS_LOG_BACKUPS: "${HIDS_LOG_BACKUPS:-5}"
+      HIDS_EVENT_RETENTION_DAYS: "${HIDS_EVENT_RETENTION_DAYS:-365}"
+      HIDS_EVENT_MAX_ROWS: "${HIDS_EVENT_MAX_ROWS:-200000}"
+      HIDS_ARCHIVE_MAX_MB: "${HIDS_ARCHIVE_MAX_MB:-200}"
     volumes:
+      # La machine, en lecture seule. rslave : les disques branchés plus tard sont vus aussi.
+      - "${HIDS_HOST_PATH:-/}:/host:ro,${HIDS_HOST_PROPAGATION:-rslave}"
       - ./data:/app/data
       - ./logs:/app/logs
     ports:
-      # Local seulement. Pour l'exposer, passer par un proxy TLS.
-      - "127.0.0.1:8000:8000"
+      # Local seulement. Pour l'ouvrir au réseau : docker-compose.tls.yml.
+      - "127.0.0.1:${HIDS_PORT:-8000}:8000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    cap_add:
+      - DAC_READ_SEARCH # lire tous les fichiers, sans pouvoir y écrire
+      - CHOWN # ces trois-là servent au démarrage, avant de quitter root
+      - SETUID
+      - SETGID
     security_opt:
       - no-new-privileges:true
-    restart: unless-stopped
-
-  web:
-    image: node:22-alpine
-    working_dir: /app
-    environment:
-      VITE_API_BASE: "${VITE_API_BASE:-http://localhost:8000/api}"
-    volumes:
-      - ./hids-web:/app
-    ports:
-      - "127.0.0.1:5173:5173"
-    # Version compilée : le serveur de développement de Vite n'est pas fait pour être exposé.
-    command: sh -c "npm ci && npm run build && npm run preview -- --host 0.0.0.0 --port 5173"
-    depends_on:
-      - api
+      - label=disable # SELinux interdit sinon de lire les fichiers de la machine
+    userns_mode: host # sans effet, sauf si Docker remappe les comptes
+    stop_grace_period: 30s
     restart: unless-stopped

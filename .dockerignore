@@ -1,0 +1,14 @@
+# Tout exclure, puis n'ajouter que le nécessaire : ni base, ni clé, ni .env dans l'image.
+*
+!backend/app
+!backend/requirements.txt
+!docker/hids
+!hids-web
+hids-web/node_modules
+hids-web/dist
+hids-web/.vite
+**/__pycache__
+**/*.pyc
+**/.env*
+**/*.log
+**/*.db

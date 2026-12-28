@@ -12,7 +12,8 @@ from app.core.clock import utcnow
 from app.db.models import MonitoredIP
 from app.db.session import read_tx, write_tx
 from app.events import store
-from app.integrity.fingerprint import is_inside, own_dirs
+from app.integrity import hostfs
+from app.integrity.fingerprint import is_own
 
 MODELS = engine.MODELS
 
@@ -71,7 +72,9 @@ def counts(kind: str) -> dict[str, int]:
 
 
 def _check_path(kind: str, path: str) -> None:
-    if any(is_inside(os.path.realpath(path), own) for own in own_dirs()):
+    path = hostfs.real(path)
+    hostfs.check_visible(path)
+    if is_own(path):
         raise ValueError("Ce dossier est celui où le HIDS écrit : le surveiller déclencherait des alertes sans fin")
     if kind == "file" and os.path.isdir(path):
         raise ValueError("Ce chemin est un dossier : ajoutez-le comme dossier")

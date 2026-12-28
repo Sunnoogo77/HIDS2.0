@@ -10,7 +10,7 @@ from app.db.migrations import migrate
 from app.db.models import EngineState, MonitoredFile, MonitoredFolder, MonitoredIP
 from app.db.session import read_tx, write_tx
 from app.events import store
-from app.integrity import audit, scanner
+from app.integrity import audit, hostfs, scanner
 from app.services.ip_monitor import scan_ip
 
 HEARTBEAT_SECONDS = 60
@@ -62,6 +62,7 @@ def _announce_start() -> bool:
 
 
 def start() -> None:
+    hostfs.check_ready()
     migrate()
     interrupted = _announce_start()
     sch = scheduler.get_scheduler()
