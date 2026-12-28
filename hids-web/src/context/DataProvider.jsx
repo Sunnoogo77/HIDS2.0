@@ -49,7 +49,8 @@ export function DataProvider({ children }) {
 
   const value = useMemo(() => ({
     ...(data || { paths: [], ips: [], health: null, alerts: [], hosts: null }),
-    loaded: !!data, error, reload, catalog: catalog || [], host, setHost,
+    // Après un changement de machine, l'ancienne liste ne doit pas passer pour la nouvelle.
+    loaded: data?.scope === host, error, reload, catalog: catalog || [], host, setHost,
   }), [data, error, reload, catalog, host]);
   return <DataContext value={value}>{children}</DataContext>;
 }

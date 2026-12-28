@@ -19,6 +19,10 @@ from tests.conftest import PASSWORD
     ("post", "/api/monitoring/files/1/scan-now", None),
     ("post", "/api/monitoring/files/1/accept", {"signature": "x", "reason": "parce que"}),
     ("post", "/api/engine/all/stop", None),
+    ("post", "/api/hosts/enroll", {}),
+    ("get", "/api/hosts/enrollments", None),
+    ("patch", "/api/hosts/x", {"name": "y"}),
+    ("delete", "/api/hosts/x", None),
     ("get", "/api/users", None),
     ("get", "/api/integrity/verify", None),
     ("get", "/api/fs/list?path=/", None),
@@ -28,8 +32,9 @@ def test_reader_cannot_act(http, reader, method, path, body):
 
 
 def test_every_route_needs_a_token(http):
-    """Sauf la connexion et la sonde publique."""
-    public = {("/api/status", "GET"), ("/api/auth/login", "POST"), ("/api/auth/session", "POST")}
+    """Sauf la connexion, la sonde publique et l'inscription d'un agent, qui a son propre jeton."""
+    public = {("/api/status", "GET"), ("/api/auth/login", "POST"), ("/api/auth/session", "POST"),
+              ("/api/agent/enroll", "POST")}
     paths = _paths(http.app)
     assert len(paths) > 30
     for path, methods in paths:

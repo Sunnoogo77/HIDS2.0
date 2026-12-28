@@ -35,6 +35,7 @@ export const ACTION = {
   agent_enrolled: "Agent installé", agent_started: "Agent démarré", agent_stopped: "Agent arrêté",
   agent_offline: "Agent injoignable", agent_online: "Agent de retour", agent_reports_lost: "Relevés perdus",
   agent_conflict: "Agent en double", agent_report_rejected: "Relevé refusé", agent_flooding: "Agent trop bavard",
+  agent_refused: "Agent refusé",
   enrollment_created: "Invitation créée", enrollment_cancelled: "Invitation annulée",
   agent_renamed: "Machine renommée", agent_revoked: "Agent révoqué",
   export_changed: "Export modifié", export_failed: "Export en panne", export_restored: "Export rétabli",

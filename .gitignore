@@ -12,6 +12,7 @@ certs/
 
 # Databases / data
 data/
+agent-data/
 *.db
 *.sqlite
 *.sqlite3

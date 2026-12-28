@@ -57,7 +57,7 @@ export const api = {
 
   events: (params) => request(`/events${query(params)}`),
   activity: (params) => request(`/events/activity${query(params)}`),
-  report: () => request("/reports?limit_events=200"),
+  report: (params) => request(`/reports${query({ limit_events: 200, ...params })}`),
   health: () => request("/engine/health"),
   verify: () => request("/integrity/verify"),
   exports: () => request("/export"),

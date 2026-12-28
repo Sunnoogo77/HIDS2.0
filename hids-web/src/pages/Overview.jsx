@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowRight, Plus, ShieldAlert } from "lucide-react";
+import { ArrowRight, Plus, ShieldAlert, Unplug } from "lucide-react";
 import ActivityChart from "../components/ActivityChart";
 import { EssentialsDialog } from "../components/AddDialog";
 import Print from "../components/Print";
@@ -64,6 +64,8 @@ export default function Overview() {
   const active = paths.filter((p) => p.status === "active").length;
   const linux = catalog.filter((c) => !c.pattern.startsWith("c:"));
   const uncovered = linux.filter((c) => !coveredBy(c, paths));
+  // Le même statut que la page Machines : les deux ne peuvent pas se contredire.
+  const offline = (hosts || []).filter((h) => h.status === "offline").map((h) => h.name);
   const machine = hosts?.find((h) => h.id === host)?.name || (hosts?.length > 1 ? `${number(hosts.length)} machines` : health.host_name);
 
   return (
@@ -90,6 +92,15 @@ export default function Overview() {
             ].filter(Boolean).join(" ") || "Le moteur ne donne plus signe de vie."}</p>
           </div>
           <Link className="button" to="/reglages">Voir l'état du moteur</Link>
+        </section>
+      )}
+
+      {offline.length > 0 && (
+        <section className="warning">
+          <Unplug size={22} />
+          <div><strong>{count(offline.length, "machine ne répond plus", "machines ne répondent plus")}.</strong>
+            <p>{offline.join(", ")}. Un agent muet peut être en panne, ou avoir été arrêté par un intrus.</p></div>
+          <Link className="button" to="/machines">Voir les machines</Link>
         </section>
       )}
 

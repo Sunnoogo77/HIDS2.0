@@ -3,17 +3,21 @@
 Chaque action qui réduit la surveillance laisse un événement : mettre en pause
 est le premier réflexe d'un attaquant qui a volé un compte.
 """
+import ntpath
 import os
+import posixpath
 
 from sqlalchemy import func, select
 
 from app import engine
 from app.core.clock import utcnow
-from app.db.models import MonitoredIP
+from app.db.models import Agent, MonitoredIP
 from app.db.session import read_tx, write_tx
 from app.events import store
 from app.integrity import hostfs
 from app.integrity.fingerprint import is_own
+from app.models.monitoring import normalize_path
+from app.services import agent_service
 
 MODELS = engine.MODELS
 
@@ -46,19 +50,38 @@ def _get(db, kind: str, item_id: int):
 
 
 def _audit(db, kind: str, item, action: str, severity: str, message: str, actor: dict, **details) -> None:
+    agent_id = getattr(item, "agent_id", "")
     store.append(db, category="audit", action=action, severity=severity, message=message,
+                 machine=db.get(Agent, agent_id) if agent_id else None,
                  target=_target(kind, item), actor=actor, details=details)
 
 
-def list_items(kind: str, skip: int, limit: int) -> list:
-    model = MODELS[kind]
+def with_host(kind: str, items: list) -> list:
+    """Ajoute aux éléments la machine où ils se trouvent."""
+    if kind != "ip":
+        names = agent_service.names()
+        for item in items:
+            item.host_id, item.host_name = names.get(item.agent_id, (item.agent_id, "?"))
+    return items
+
+
+def list_items(kind: str, skip: int, limit: int, host_id: str | None = None) -> list:
+    model, agent_id = MODELS[kind], agent_service.agent_id_of(host_id)
+    query = _visible(select(model), model)
+    if agent_id is not None:
+        if kind != "ip":
+            query = query.where(model.agent_id == agent_id)
+        elif agent_id:
+            return []  # les adresses ne sont surveillées que depuis le serveur
     with read_tx() as db:
-        return list(db.scalars(_visible(select(model), model).order_by(model.id).offset(skip).limit(limit)))
+        items = list(db.scalars(query.order_by(model.id).offset(skip).limit(limit)))
+    return with_host(kind, items)
 
 
 def get_item(kind: str, item_id: int):
     with read_tx() as db:
-        return _get(db, kind, item_id)
+        item = _get(db, kind, item_id)
+    return with_host(kind, [item])[0]
 
 
 def counts(kind: str) -> dict[str, int]:
@@ -88,9 +111,17 @@ def add_item(kind: str, data, actor: dict):
     key = "ip" if kind == "ip" else "path"
     values = data.model_dump()
     if kind != "ip":
-        _check_path(kind, values["path"])
+        agent_id = values["agent_id"] = agent_service.agent_id_of(values.pop("host_id")) or ""
+        if agent_id:
+            with read_tx() as db:
+                windows = agent_service.active(db, agent_id).windows
+            values["path"] = normalize_path(values["path"], ntpath if windows else posixpath)
+        else:
+            values["path"] = normalize_path(values["path"])
+            _check_path(kind, values["path"])
     with write_tx() as db:
-        item = db.scalar(select(model).where(getattr(model, key) == values[key]))
+        query = select(model).where(getattr(model, key) == values[key])
+        item = db.scalar(query if kind == "ip" else query.where(model.agent_id == agent_id))
         revived = item is not None
         if revived and getattr(item, "deleted_at", None) is None:
             raise AlreadyMonitored("Déjà surveillé")
@@ -108,7 +139,7 @@ def add_item(kind: str, data, actor: dict):
     # Première analyse immédiate : sans elle, l'état relevé serait celui du
     # premier passage, jusqu'à une semaine plus tard.
     engine.schedule(kind, item, now=True)
-    return item
+    return with_host(kind, [item])[0]
 
 
 def set_frequency(kind: str, item_id: int, frequency, actor: dict):
@@ -120,7 +151,7 @@ def set_frequency(kind: str, item_id: int, frequency, actor: dict):
                    f"Fréquence de {_label(item)} : {old.value} → {frequency.value}", actor,
                    before=old.value, after=frequency.value)
     engine.schedule(kind, item)
-    return item
+    return with_host(kind, [item])[0]
 
 
 def set_status(kind: str, item_id: int, status, actor: dict):
@@ -135,7 +166,7 @@ def set_status(kind: str, item_id: int, status, actor: dict):
                    before=old.value, after=status.value)
     # À la reprise, vérifier tout de suite ce qui s'est passé pendant l'arrêt.
     engine.schedule(kind, item, now=True)
-    return item
+    return with_host(kind, [item])[0]
 
 
 def set_all(kind: str, status, actor: dict) -> int:

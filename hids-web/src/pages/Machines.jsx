@@ -32,6 +32,7 @@ function Enroll({ host, onClose, onDone }) {
           <p>Lancez cette commande sur la machine à surveiller. Elle contient un jeton à usage unique, qui ne sera plus affiché et expire le {when(made.expires_at)}.</p>
           <pre className="command">{made.command}</pre>
           <CopyButton text={made.command} />
+          <small>Certificat interne ? Copiez l'autorité sur la machine, puis ajoutez <code>--cacert root.crt</code> à <code>curl</code> et <code>--ca-file root.crt</code> à la commande <code>install</code>.</small>
           {made.sha256 && <Field label="Empreinte SHA-256 de l'agent, à comparer avant de l'exécuter"><code className="hash">{made.sha256}</code></Field>}
         </div>
       ) : (
@@ -59,6 +60,8 @@ function Rename({ host, onClose, onDone }) {
 function Machine({ host, isAdmin, onOpen, onAct }) {
   const { counts } = host;
   const altered = counts.changed + counts.missing;
+  // Sans relevé, rien ne prouve que les fichiers sont encore conformes.
+  const blind = { offline: "État inconnu", revoked: "Plus surveillée" }[host.status];
   const remarks = [
     host.gaps > 0 && `${count(host.gaps, "relevé perdu", "relevés perdus")}`,
     host.pending > 0 && `${count(host.pending, "relevé en attente", "relevés en attente")}`,
@@ -74,7 +77,7 @@ function Machine({ host, isAdmin, onOpen, onAct }) {
           <h2>{host.name}</h2>
           <p><span className={`dot ${host.status}`} />{host.local ? "Ce serveur" : HOST_STATUS[host.status] || host.status}{!host.local && host.status !== "online" && host.last_seen && `, vue ${ago(host.last_seen)}`}</p>
         </div>
-        <p className="machine-state"><b>{altered ? count(altered, "altération") : counts.files + counts.folders ? "Conforme" : "Rien à surveiller"}</b>
+        <p className="machine-state"><b>{altered ? count(altered, "altération") : blind || (counts.files + counts.folders ? "Conforme" : "Rien à surveiller")}</b>
           {count(counts.files, "fichier")}, {count(counts.folders, "dossier")}, {count(host.alerts_24h, "alerte")} en 24 h</p>
       </button>
       {(!host.local || host.os || remarks.length > 0) && <footer>
@@ -117,7 +120,7 @@ export default function Machines() {
   return (
     <>
       <Head title="Machines" actions={isAdmin && agents && <button className="inverse" onClick={() => setDialog({ name: "enroll" })}><Plus size={18} />Ajouter une machine</button>}>
-        {count(list.length, "machine surveillée", "machines surveillées")}{agents && list.length > 1 && `, ${number(list.filter((h) => h.status === "online").length)} en ligne`}
+        {count(list.filter((h) => h.status !== "revoked").length, "machine surveillée", "machines surveillées")}{agents && list.length > 1 && `, ${number(list.filter((h) => h.status === "online").length)} en ligne`}
       </Head>
       <div className="page">
         <ul className="machines">
