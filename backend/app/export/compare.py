@@ -50,7 +50,7 @@ def compare(lines: Iterable[str]) -> dict:
         local = {seq: mac for seq, mac in db.execute(select(EventRow.seq, EventRow.mac))}
     for event in store.archived(0):
         if event["seq"] <= pruned:
-            local.setdefault(event["seq"], event["chain"]["mac"])
+            local.setdefault(event["seq"], (event.get("chain") or {}).get("mac"))
     first = min(local, default=head + 1)
 
     seen, different, absent, future, too_old, others = set(), set(), set(), set(), 0, 0

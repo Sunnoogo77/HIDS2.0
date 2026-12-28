@@ -10,7 +10,7 @@ fichiers et dossiers sensibles, la compare régulièrement, et raconte ce qui a 
 * **On apprend pourquoi.** Chaque fichier sensible connu est relié à la technique
   d'attaque MITRE ATT&CK qui le vise.
 
-À lire : [l'audit de sécurité](docs/AUDIT.md) · [le format des événements](docs/EVENT_FORMAT.md) · [la suite](docs/PLAN.md)
+À lire : [l'audit de sécurité](docs/AUDIT.md) · [le format des événements](docs/EVENT_FORMAT.md) · [l'export vers un SIEM](docs/SIEM.md) · [la suite](docs/PLAN.md)
 
 ---
 
@@ -90,11 +90,13 @@ api $B/integrity/verify
 backend/app/
   integrity/   relevé, comparaison, références, chemins sensibles
   events/      format commun et journal scellé
+  export/      envoi vers les SIEM et comparaison avec leur copie
   api/         routes REST et WebSocket
   services/    comptes, éléments surveillés, réseau
   core/        configuration, jetons, planification, clé d'audit
   engine.py    démarrage, signe de vie, état de santé
 hids-web/      interface React
+integrations/  règles et configurations prêtes pour les SIEM
 data/          hids.db, audit.key   (à sauvegarder, à ne pas publier)
 logs/          hids.log, events.jsonl, archive/
 ```

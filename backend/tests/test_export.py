@@ -1,3 +1,4 @@
+import contextlib
 import json
 import re
 import shutil
@@ -80,6 +81,22 @@ class Collector:
             out.append(rest[:int(size)].decode())
             rest = rest[int(size):]
         return out
+
+
+def test_a_silent_refusal_in_tls_13_is_noticed(http, certs):
+    """rsyslog et syslog-ng ferment sans alerte quand le certificat client leur déplaît."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(certs / "good.pem", certs / "good.key")
+    server = socket.create_server(("127.0.0.1", 0))
+
+    def refuse():
+        with contextlib.suppress(OSError), context.wrap_socket(server.accept()[0], server_side=True) as conn:
+            conn.unwrap()
+
+    threading.Thread(target=refuse, daemon=True).start()
+    destination = syslog(server.getsockname()[1], protocol="tls", ca_file=certs / "ca.pem", tls_version="1.3")
+    with pytest.raises(DeliveryError):
+        transports.build(destination).send([file_event()])
 
 
 class Web:
@@ -216,6 +233,8 @@ def test_syslog_headers(http):
     assert modern.startswith(f"<130>1 {event['time']} test-host hids - modified - {{")
     old = transports.build(syslog(1, header="rfc3164", facility="auth")).encode(event).decode()
     assert re.match(r"<34>[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d test-host hids: \{", old)
+    cef = transports.build(syslog(1, header="rfc3164", format="cef")).encode(event).decode()
+    assert " test-host CEF:0|HIDS-Web|" in cef
     assert json.loads(transports.build(syslog(1, header="none")).encode(event)) == event
 
 
@@ -325,10 +344,11 @@ def test_tls_checks_the_receiver(http, certs):
             transports.build(syslog(server.port, protocol="tls", ca_file=ca)).send([event])
 
 
-def test_tls_client_certificate(http, certs):
+@pytest.mark.parametrize("version", ["1.2", "1.3"])
+def test_tls_client_certificate(http, certs, version):
     event = file_event()
     server = tls_server(certs, "good", client_ca=True)
-    options = {"protocol": "tls", "ca_file": certs / "ca.pem"}
+    options = {"protocol": "tls", "ca_file": certs / "ca.pem", "tls_version": version}
     with pytest.raises(DeliveryError):
         transports.build(syslog(server.port, **options)).send([event])
     transports.build(syslog(server.port, **options, cert_file=certs / "good.pem", key_file=certs / "good.key")).send([event])

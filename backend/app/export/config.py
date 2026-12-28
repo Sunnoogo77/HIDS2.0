@@ -83,6 +83,9 @@ class Syslog(_Destination):
     host: str = Field(min_length=1)
     port: int = Field(ge=1, le=65535)
     protocol: Literal["tls", "tcp", "udp"] = "tls"
+    # En TLS 1.3, un récepteur peut refuser notre certificat après que nous avons tout
+    # envoyé, sans le dire : la perte serait invisible. En 1.2, il se prononce avant.
+    tls_version: Literal["1.2", "1.3"] = "1.2"
     format: Literal["json", "ecs", "cef", "leef"] = "json"
     # `none` : l'événement seul, pour les récepteurs qui attendent du JSON brut (Wazuh).
     header: Literal["rfc5424", "rfc3164", "none"] = "rfc5424"

@@ -50,7 +50,9 @@ class SyslogTransport(_Transport):
             # Ce format n'a ni année ni fuseau : l'heure exacte est dans le message.
             local = datetime.fromisoformat(event["time"].replace("Z", "+00:00")).astimezone()
             month = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()[local.month - 1]
-            return f"<{priority}>{month} {local.day:2d} {local:%H:%M:%S} {host} hids: "
+            # CEF et LEEF suivent directement le nom de la machine, sans nom de programme.
+            tag = "" if self.config.format in ("cef", "leef") else "hids: "
+            return f"<{priority}>{month} {local.day:2d} {local:%H:%M:%S} {host} {tag}"
         return f"<{priority}>1 {event['time']} {host} hids - {event['action'][:32]} - "
 
     def encode(self, event: dict) -> bytes:
@@ -95,13 +97,28 @@ class SyslogTransport(_Transport):
                 raw.shutdown(socket.SHUT_WR)
                 self._wait_for_close(raw)
                 return
-            with self.config.tls_context().wrap_socket(raw, server_hostname=self.config.host) as sock:
+            context = self.config.tls_context()
+            modern = self.config.tls_version == "1.3"
+            version = ssl.TLSVersion.TLSv1_3 if modern else ssl.TLSVersion.TLSv1_2
+            context.minimum_version = context.maximum_version = version
+            with context.wrap_socket(raw, server_hostname=self.config.host) as sock:
+                if modern:
+                    self._wait_for_refusal(sock)
                 sock.sendall(data)
                 try:
-                    # Un certificat client refusé n'apparaît qu'ici en TLS 1.3.
                     sock.unwrap()
                 except (ssl.SSLEOFError, ssl.SSLZeroReturnError):
                     pass  # connexion fermée sans message de fin : courant et sans gravité
+
+    def _wait_for_refusal(self, sock) -> None:
+        """Laisse au récepteur une seconde pour refuser notre certificat."""
+        sock.settimeout(1)
+        try:
+            sock.recv(1)
+        except TimeoutError:
+            sock.settimeout(self.config.timeout)
+            return
+        raise ConnectionError("le récepteur a fermé la connexion : certificat client refusé ?")
 
     @staticmethod
     def _wait_for_close(sock) -> None:

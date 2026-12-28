@@ -61,7 +61,7 @@ Les champs sans valeur sont omis.
 | --- | --- |
 | `file`, `folder` | `baseline_created`, `modified`, `created`, `deleted`, `restored`, `rewritten`, `baseline_accepted`, `scan_failed` |
 | `ip` | `connected`, `disconnected`, `scan_failed` |
-| `engine` | `started`, `started_after_gap`, `stopped` |
+| `engine` | `started`, `started_after_gap`, `stopped`, `heartbeat`, `export_changed`, `export_failed`, `export_restored`, `export_refused`, `export_lost`, `export_test` |
 | `auth` | `login_failed`, `login_blocked` |
 | `audit` | `monitoring_added`, `monitoring_removed`, `status_changed`, `frequency_changed`, `user_created`, `user_updated`, `user_deleted`, `password_changed`, `events_archived`, `tampering_detected` |
 
@@ -71,16 +71,8 @@ Les champs sans valeur sont omis.
 - Renommer, retirer ou changer le sens d'un champ donne `hids.event/2`.
 - Pour réagir à un événement, se fier à `category`, `action` et `severity`, jamais au texte de `message`.
 
-## Correspondance proposée avec Elastic Common Schema
+## Autres formats
 
-À confirmer dans le chantier d'export.
-
-| `hids.event/1` | ECS |
-| --- | --- |
-| `time` | `@timestamp` |
-| `id`, `seq`, `action` | `event.id`, `event.sequence`, `event.action` |
-| `host.id`, `host.name` | `host.id`, `host.name` |
-| `target.path` | `file.path` |
-| `observed.hash` (fichier) | `file.hash.sha256` |
-| `actor.name`, `actor.ip` | `user.name`, `source.ip` |
-| `techniques[].id` | `threat.technique.id` |
+L'export traduit cet événement en ECS, CEF ou LEEF : voir [SIEM.md](SIEM.md). La
+correspondance exacte est dans `backend/app/export/formats.py`. En ECS, ce qui n'a pas
+d'équivalent est rangé sous `hids.*`, dont `hids.seq` et `hids.chain`.
