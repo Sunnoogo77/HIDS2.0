@@ -9,7 +9,7 @@ Tous les chantiers s'appuient sur [`hids.event/1`](EVENT_FORMAT.md).
 | 2 | **Agents** : fait, voir [AGENTS.md](AGENTS.md) | Docker, et la file d'attente de l'export | Interface |
 | 2 | **Interface web** : faite, vue par machine comprise | cet audit | Agents |
 | 3 | **Terminal** : fait, voir [TERMINAL.md](TERMINAL.md) | API des agents | |
-| 4 | **README et démonstrations** | tout le reste | |
+| 4 | **README et démonstrations** : faits, avec un laboratoire dans `demo/` | tout le reste | |
 
 ## Points d'appui dans le code
 

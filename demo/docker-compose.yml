@@ -1,0 +1,68 @@
+# Laboratoire : un serveur HIDS, trois fausses machines et un coffre à journaux.
+# À lancer avec demo/lab.sh. Rien de votre ordinateur n'est surveillé ni modifié.
+name: hids-lab
+
+x-machine: &machine
+  image: "${HIDS_IMAGE:-hids-web}"
+  entrypoint: [sh, /lab/machine.sh]
+  cap_drop: [ALL]
+  cap_add: [DAC_READ_SEARCH, CHOWN, SETUID, SETGID]
+  volumes:
+    - .:/lab:ro
+  depends_on: [serveur]
+  healthcheck:
+    test: [CMD, hids, agent, status]
+    interval: 30s
+    start_period: 60s
+
+x-agent: &agent
+  HIDS_SERVER: http://serveur:8000
+  # Réseau privé entre conteneurs. En vrai, il faut HTTPS : voir docs/AGENTS.md.
+  HIDS_ALLOW_PLAINTEXT: "1"
+  # Vide : la machine surveillée est le conteneur lui-même.
+  HIDS_HOST_ROOT: ""
+
+services:
+  serveur:
+    image: "${HIDS_IMAGE:-hids-web}"
+    build: ..
+    environment:
+      HIDS_HOST_ROOT: ""
+      HIDS_HOST_NAME: serveur-hids
+      HIDS_EXPORT_FILE: /lab/export.json
+      HIDS_AGENT_OFFLINE_SECONDS: "60"
+    ports:
+      - "127.0.0.1:${HIDS_PORT:-8000}:8000"
+    volumes:
+      - .:/lab:ro
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH, CHOWN, SETUID, SETGID]
+    depends_on: [coffre]
+
+  srv-web-01:
+    <<: *machine
+    environment:
+      <<: *agent
+      HIDS_HOST_NAME: srv-web-01
+      HIDS_ENROLL_TOKEN: "${JETON_WEB:-}"
+
+  srv-db-01:
+    <<: *machine
+    environment:
+      <<: *agent
+      HIDS_HOST_NAME: srv-db-01
+      HIDS_ENROLL_TOKEN: "${JETON_DB:-}"
+
+  poste-prof:
+    <<: *machine
+    environment:
+      <<: *agent
+      HIDS_HOST_NAME: poste-prof
+      HIDS_ENROLL_TOKEN: "${JETON_PROF:-}"
+
+  # Le témoin : il reçoit une copie de chaque événement.
+  coffre:
+    image: rsyslog/rsyslog
+    entrypoint: [rsyslogd, -n, -f, /lab/coffre.conf]
+    volumes:
+      - ./coffre.conf:/lab/coffre.conf:ro
