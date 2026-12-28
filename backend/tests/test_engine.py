@@ -101,6 +101,9 @@ with read_tx() as db:
     for kind, model in scanner.MODELS.items():
         for item in db.query(model):
             out[f"{kind}{item.id}"] = [item.integrity, item.original_hash, item.reference_version]
+        # Le même chemin peut désormais être surveillé sur une seconde machine.
+        db.add(model(path=item.path, agent_id="autre"))
+        db.flush()
 out["ok"] = audit.verify_all()["ok"]
 print(json.dumps(out))
 """

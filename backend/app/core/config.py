@@ -57,6 +57,12 @@ class Settings(BaseSettings):
     # Vide : DATA_DIR/export.json, s'il existe.
     EXPORT_FILE: Path | None = Field(None, alias="HIDS_EXPORT_FILE")
 
+    # --- Agents (docs/AGENTS.md) ---
+    # Délai avant qu'une consigne arrive à l'agent. Une alerte, elle, part aussitôt.
+    AGENT_SYNC_SECONDS: int = Field(15, ge=1, le=60, alias="HIDS_AGENT_SYNC_SECONDS")
+    # Sans nouvelles depuis ce délai, la machine n'est plus surveillée : alerte.
+    AGENT_OFFLINE_SECONDS: int = Field(180, ge=60, alias="HIDS_AGENT_OFFLINE_SECONDS")
+
     # --- Limites de stockage ---
     LOG_MAX_MB: int = Field(10, ge=1, alias="HIDS_LOG_MAX_MB")
     LOG_BACKUPS: int = Field(5, ge=1, alias="HIDS_LOG_BACKUPS")

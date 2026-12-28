@@ -4,6 +4,8 @@ Elle protège contre qui modifie la base sans avoir la clé. Un attaquant root s
 la même machine peut lire les deux : seule une copie du journal sur une autre
 machine (agent, SIEM) protège contre lui.
 """
+from __future__ import annotations  # l'agent tourne aussi avec Python 3.9
+
 import hashlib
 import hmac
 import json

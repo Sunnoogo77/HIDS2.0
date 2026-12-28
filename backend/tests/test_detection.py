@@ -148,6 +148,17 @@ def test_modified_then_put_back_between_two_scans(watch, tmp_path):
     assert len(item.events("rewritten")) == 1
 
 
+def test_an_old_change_is_not_a_falsified_date(watch, tree):
+    item = watch("folder", tree)
+    (tree / "un").write_text("x")
+    item.scan()
+    (tree / "un").write_text("modifié")
+    item.scan()
+    (tree / "deux").write_text("x")
+    item.scan()
+    assert not any(e["details"].get("reasons") for e in item.events("modified"))
+
+
 def test_falsified_modification_date(watch, tmp_path):
     target = tmp_path / "f"
     target.write_text("v1")

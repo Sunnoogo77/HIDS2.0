@@ -43,6 +43,11 @@ _ECS_KINDS = {
     ("engine", "started_after_gap"): ("host", ["start"]),
     ("engine", "stopped"): ("host", ["end"]),
     ("engine", "export_changed"): ("configuration", ["change"]),
+    ("engine", "agent_enrolled"): ("configuration", ["creation"]),
+    ("engine", "agent_started"): ("host", ["start"]),
+    ("engine", "agent_stopped"): ("host", ["end"]),
+    ("audit", "agent_revoked"): ("configuration", ["deletion"]),
+    ("audit", "agent_renamed"): ("configuration", ["change"]),
     ("audit", "monitoring_added"): ("configuration", ["creation"]),
     ("audit", "monitoring_removed"): ("configuration", ["deletion"]),
     ("audit", "status_changed"): ("configuration", ["change"]),
@@ -53,7 +58,7 @@ _ECS_KINDS = {
     ("audit", "password_changed"): ("iam", ["user", "change"]),
     ("audit", "tampering_detected"): ("intrusion_detection", ["info"]),
 }
-_FAILURES = {"scan_failed", "login_failed", "login_blocked", "export_failed", "export_refused", "export_lost"}
+_FAILURES = {"scan_failed", "login_failed", "login_blocked", "export_failed", "export_refused", "export_lost", "agent_refused"}
 
 
 def is_ip(value) -> bool:
@@ -111,9 +116,11 @@ def to_ecs(event: dict) -> dict:
         "host": {"id": event["host"]["id"], "name": event["host"]["name"], "hostname": event["host"]["name"]},
         "agent": {"type": "hids", "name": event["agent"]["name"], "version": event["agent"]["version"]},
         # Ce qui n'a pas d'équivalent ECS, dont le sceau qui permet de comparer avec le journal.
-        "hids": {k: event[k] for k in ("schema", "seq", "category", "target", "original", "reference", "observed",
+        "hids": {k: event[k] for k in ("schema", "seq", "observed_at", "collector", "category", "target", "original", "reference", "observed",
                                        "changes", "changes_total", "actor", "details", "chain") if event.get(k)},
     }
+    if collector := event.get("collector"):
+        out["observer"] = {"type": "hids", "vendor": VENDOR, "name": collector["name"], "hostname": collector["name"]}
     if action in _FAILURES:
         out["event"]["outcome"] = "failure"
 

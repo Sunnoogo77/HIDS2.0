@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 
 from app import engine
 from app.api import (
-    auth, engine as engine_api, events, export, fs, metrics, monitoring, network, network_ws, reports, status, users,
+    agent, auth, cli, engine as engine_api, events, export, fs, hosts, metrics, monitoring, network, network_ws, reports, status, users,
 )
 from app.core.config import settings
 
@@ -55,7 +55,8 @@ async def invalid_request(_request: Request, exc: RequestValidationError):
         {"detail": [{"loc": e["loc"], "msg": e["msg"], "type": e["type"]} for e in exc.errors()]}, status_code=422)
 
 
-for module in (status, auth, users, monitoring, events, metrics, reports, engine_api, export, fs, network, network_ws):
+for module in (status, auth, users, monitoring, events, metrics, reports, engine_api, export, fs, network, network_ws,
+               hosts, agent, cli):
     app.include_router(module.router)
 
 if settings.WEB_DIR:

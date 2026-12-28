@@ -1,5 +1,5 @@
 #!/bin/sh
-# Commande unique de l'image : hids serve | create-admin | verify | export | health
+# Commande unique de l'image : hids serve | create-admin | verify | export | health | cli | agent
 #
 # Le conteneur démarre en root, puis ce script abandonne ce compte. Il ne garde
 # qu'un droit : lire tous les fichiers (CAP_DAC_READ_SEARCH), jamais y écrire.
@@ -7,7 +7,7 @@ set -eu
 umask 027
 cd /app
 
-usage="usage : hids serve | create-admin --username NOM | verify | export | health"
+usage="usage : hids serve | create-admin --username NOM | verify | export | health | cli [COMMANDE] | agent [COMMANDE]"
 DAC_READ_SEARCH=4 # bit 2 du masque des capacités
 
 can_read_all() {
@@ -32,6 +32,21 @@ if [ "$(id -u)" = 0 ]; then
     [ "${1:-}" != serve ] ||
         echo "hids : sans --cap-add DAC_READ_SEARCH, les fichiers protégés (/etc/shadow…) seront illisibles" >&2
     exec setpriv --reuid=hids --regid=hids --clear-groups "$0" "$@"
+fi
+
+if [ "${1:-}" = agent ]; then
+    # La même image, sur une machine à surveiller : ni base, ni interface, ni secret du serveur.
+    shift
+    export HIDS_AGENT_DIR=/app/data
+    [ $# -gt 0 ] || set -- run
+    exec python -I /app/hids-agent.pyz "$@"
+fi
+
+if [ "${1:-}" = cli ]; then
+    # Version terminal, reliée au serveur de ce conteneur. Un client n'a pas besoin de ses secrets.
+    shift
+    unset JWT_SECRET HIDS_AUDIT_KEY
+    exec python -I /app/hids-cli.pyz "$@"
 fi
 
 if [ -z "${JWT_SECRET:-}" ]; then

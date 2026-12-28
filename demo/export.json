@@ -1,0 +1,6 @@
+{
+  "heartbeat_minutes": 0,
+  "destinations": [
+    {"name": "coffre", "type": "syslog", "host": "coffre", "port": 514, "protocol": "tcp"}
+  ]
+}

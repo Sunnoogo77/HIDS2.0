@@ -38,7 +38,8 @@ def read_copy(lines: Iterable[str]) -> Iterator[tuple[str, int, str]]:
         try:
             value = _unwrap(json.loads(line[start:]))
             source = value["hids"] if isinstance(value.get("hids"), dict) else value
-            yield value["host"]["id"], int(source["seq"]), source["chain"]["mac"]
+            # Le journal d'un serveur contient aussi les événements de ses agents.
+            yield (source.get("collector") or value["host"])["id"], int(source["seq"]), source["chain"]["mac"]
         except (ValueError, KeyError, TypeError, AttributeError):
             continue
 
