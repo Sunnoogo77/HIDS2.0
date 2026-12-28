@@ -1,0 +1,4 @@
+# Champs et alertes utilisables depuis toutes les applications Splunk.
+[]
+access = read : [ * ], write : [ admin ]
+export = system

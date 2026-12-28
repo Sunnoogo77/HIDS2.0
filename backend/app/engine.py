@@ -10,6 +10,8 @@ from app.db.migrations import migrate
 from app.db.models import EngineState, MonitoredFile, MonitoredFolder, MonitoredIP
 from app.db.session import read_tx, write_tx
 from app.events import store
+from app.export import config as export_config
+from app.export import delivery
 from app.integrity import audit, hostfs, scanner
 from app.services.ip_monitor import scan_ip
 
@@ -63,6 +65,8 @@ def _announce_start() -> bool:
 
 def start() -> None:
     hostfs.check_ready()
+    # Lu en premier : mieux vaut ne pas démarrer que croire à tort que le journal est copié.
+    exports = export_config.load()
     migrate()
     interrupted = _announce_start()
     sch = scheduler.get_scheduler()
@@ -73,6 +77,7 @@ def start() -> None:
     scheduler.schedule_system("heartbeat", HEARTBEAT_SECONDS, heartbeat)
     scheduler.schedule_system("retention", 3600, store.prune)
     scheduler.schedule_system("audit", 86400, audit.daily_check, now=True)
+    delivery.start(exports, health)
     sch.start()
     logger.info("Moteur démarré, %d élément(s) planifié(s)", scheduler.count_jobs()["total"])
 
@@ -83,6 +88,7 @@ def stop() -> None:
         state = db.get(EngineState, 1)
         state.heartbeat, state.clean_stop = utcnow(), True
         store.append(db, category="engine", action="stopped", severity="low", message="Surveillance arrêtée")
+    delivery.stop()
 
 
 def health() -> dict:
@@ -107,4 +113,6 @@ def health() -> dict:
             "scheduler_running": bool(scheduler.get_scheduler().running),
             "heartbeat": iso(state.heartbeat), "host_id": state.host_id, "host_name": store.HOST_NAME,
             "overdue": overdue, "failing": failing,
+            # À part : un SIEM en panne n'empêche pas de surveiller.
+            "export_failing": [d["name"] for d in delivery.status() if not d["ok"]],
         }
