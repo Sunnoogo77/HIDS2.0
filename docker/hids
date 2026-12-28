@@ -1,5 +1,5 @@
 #!/bin/sh
-# Commande unique de l'image : hids serve | create-admin | verify | health | cli | agent
+# Commande unique de l'image : hids serve | create-admin | verify | export | health | cli | agent
 #
 # Le conteneur démarre en root, puis ce script abandonne ce compte. Il ne garde
 # qu'un droit : lire tous les fichiers (CAP_DAC_READ_SEARCH), jamais y écrire.
@@ -7,7 +7,7 @@ set -eu
 umask 027
 cd /app
 
-usage="usage : hids serve | create-admin --username NOM | verify | health | cli [COMMANDE] | agent [COMMANDE]"
+usage="usage : hids serve | create-admin --username NOM | verify | export | health | cli [COMMANDE] | agent [COMMANDE]"
 DAC_READ_SEARCH=4 # bit 2 du masque des capacités
 
 can_read_all() {
@@ -68,6 +68,7 @@ case $command in
     serve) exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --no-server-header "$@" ;;
     create-admin) exec python -m app.scripts.create_admin "$@" ;;
     verify) exec python -m app.scripts.verify "$@" ;;
+    export) exec python -m app.scripts.export "$@" ;;
     health) exec python -c "import json, urllib.request as u
 assert json.load(u.urlopen('http://127.0.0.1:8000/api/status', timeout=4))['status'] == 'ok'" ;;
     *) echo "$usage" >&2; exit 2 ;;
