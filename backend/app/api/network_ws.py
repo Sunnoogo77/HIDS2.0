@@ -1,49 +1,63 @@
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query
+import asyncio
+import json
+from urllib.parse import urlsplit
 
-from app.core.security import decode_access_token
-from app.db.session import SessionLocal
-from app.db.models import User as ORMUser
+from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
+
+from app.core.config import settings
+from app.core.security import user_from_token
 from app.services.network_streamer import ConnectionStreamer, clamp_interval_ms
-
 
 router = APIRouter()
 streamer = ConnectionStreamer()
 
+AUTH_TIMEOUT = 5
+RECHECK_SECONDS = 30
 
-def _authenticate_ws(token: str | None) -> ORMUser | None:
-    if not token:
-        return None
-    payload = decode_access_token(token)
-    if not payload or "sub" not in payload:
-        return None
-    db = SessionLocal()
-    try:
-        user = db.query(ORMUser).filter(ORMUser.username == payload["sub"]).first()
-        if not user or not user.is_active:
-            return None
-        return user
-    finally:
-        db.close()
+
+def _origin_allowed(websocket: WebSocket) -> bool:
+    """Le navigateur n'applique pas CORS aux WebSockets : c'est au serveur de vérifier."""
+    origin = websocket.headers.get("origin")
+    if origin is None:
+        return True  # client hors navigateur
+    return origin in settings.origins or urlsplit(origin).netloc == websocket.headers.get("host")
 
 
 @router.websocket("/ws/network")
-async def ws_network(
-    websocket: WebSocket,
-    interval_ms: int = Query(500),
-    token: str | None = Query(None),
-):
+async def ws_network(websocket: WebSocket, interval_ms: int = Query(500)):
+    """Le jeton arrive dans le premier message, `{"token": "…"}`.
+
+    Dans l'URL, il finissait dans les journaux du serveur et des proxys.
+    """
+    if not _origin_allowed(websocket) or streamer.full:
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
-    user = _authenticate_ws(token)
-    if not user:
+    try:
+        first = json.loads(await asyncio.wait_for(websocket.receive_text(), AUTH_TIMEOUT))
+        token = first.get("token") if isinstance(first, dict) else None
+    except (asyncio.TimeoutError, ValueError, KeyError):
+        token = None
+    except WebSocketDisconnect:
+        return
+    if not isinstance(token, str) or not await asyncio.to_thread(user_from_token, token):
         await websocket.close(code=1008)
         return
 
-    interval_ms = clamp_interval_ms(interval_ms)
-    await streamer.register(websocket, interval_ms)
+    await streamer.register(websocket, clamp_interval_ms(interval_ms))
+    receive = asyncio.ensure_future(websocket.receive_text())
     try:
         while True:
-            await websocket.receive_text()
+            done, _ = await asyncio.wait({receive}, timeout=RECHECK_SECONDS)
+            if done:
+                receive.result()  # lève WebSocketDisconnect à la fermeture
+                receive = asyncio.ensure_future(websocket.receive_text())
+            # Un compte désactivé ou un jeton expiré ne garde pas son flux ouvert.
+            elif not await asyncio.to_thread(user_from_token, token):
+                await websocket.close(code=1008)
+                break
     except WebSocketDisconnect:
         pass
     finally:
+        receive.cancel()
         await streamer.unregister(websocket)

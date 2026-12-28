@@ -1,328 +1,162 @@
-# File: backend/app/services/monitoring_service.py
-import os, re
+"""Ajout, réglage et retrait des éléments surveillés.
 
-from typing import List, Optional
-from sqlalchemy.orm import Session
-from sqlalchemy.exc import NoResultFound, IntegrityError
+Chaque action qui réduit la surveillance laisse un événement : mettre en pause
+est le premier réflexe d'un attaquant qui a volé un compte.
+"""
+import os
 
-from app.db.session import SessionLocal, commit_with_retry
-from app.db.models import MonitoredFile, MonitoredIP, MonitoredFolder
-from app.models.monitoring import FileItemCreate, IPItemCreate, FolderItemCreate
+from sqlalchemy import func, select
 
-# ---- Monitored Files CRUD ----
+from app import engine
+from app.core.clock import utcnow
+from app.db.models import MonitoredIP
+from app.db.session import read_tx, write_tx
+from app.events import store
+from app.integrity.fingerprint import is_inside, own_dirs
 
-def get_file_items(skip: int = 0, limit: int = 100) -> List[MonitoredFile]:
-    db: Session = SessionLocal()
-    items = db.query(MonitoredFile).offset(skip).limit(limit).all()
-    db.close()
-    return items
+MODELS = engine.MODELS
 
 
-def get_file_item(file_id: int) -> Optional[MonitoredFile]:
-    db: Session = SessionLocal()
-    item = db.query(MonitoredFile).filter(MonitoredFile.id == file_id).first()
-    db.close()
+class NotFound(Exception):
+    pass
+
+
+class AlreadyMonitored(Exception):
+    pass
+
+
+def _label(item) -> str:
+    return getattr(item, "path", None) or item.ip
+
+
+def _target(kind: str, item) -> dict:
+    return {"kind": kind, "id": item.id, "ip" if kind == "ip" else "path": _label(item)}
+
+
+def _visible(query, model):
+    return query if model is MonitoredIP else query.where(model.deleted_at.is_(None))
+
+
+def _get(db, kind: str, item_id: int):
+    item = db.get(MODELS[kind], item_id)
+    if item is None or getattr(item, "deleted_at", None):
+        raise NotFound("Élément introuvable")
     return item
 
 
-def create_file_item(file_in: FileItemCreate) -> MonitoredFile:
-    db: Session = SessionLocal()
-    try:
-        normalized_path = normalize_path(file_in.path)
-        existing = db.query(MonitoredFile).filter(MonitoredFile.path == normalized_path).first()
-        if existing:
-            db.close()
-            return existing
-        # db_item = MonitoredFile(path=normalized_path, frequency=file_in.frequency, status="stopped")
-        db_item = MonitoredFile(path=normalize_path(file_in.path),
-                        frequency=file_in.frequency,
-                        status=file_in.status or "active")
-        db.add(db_item)
-        commit_with_retry(db)
-        db.refresh(db_item)
-        db.close()
-        return db_item
-    except IntegrityError:
-        db.rollback()
-        db.close()
-        raise
+def _audit(db, kind: str, item, action: str, severity: str, message: str, actor: dict, **details) -> None:
+    store.append(db, category="audit", action=action, severity=severity, message=message,
+                 target=_target(kind, item), actor=actor, details=details)
 
 
-
-def update_file_item(file_id: int, file_in: FileItemCreate) -> MonitoredFile:
-    db: Session = SessionLocal()
-    item = db.query(MonitoredFile).filter(MonitoredFile.id == file_id).first()
-    if not item:
-        db.close()
-        raise NoResultFound(f"File item {file_id} not found")
-    item.path = normalize_path(file_in.path)
-    item.frequency = file_in.frequency
-    commit_with_retry(db)
-    db.refresh(item)
-    db.close()
-    return item
+def list_items(kind: str, skip: int, limit: int) -> list:
+    model = MODELS[kind]
+    with read_tx() as db:
+        return list(db.scalars(_visible(select(model), model).order_by(model.id).offset(skip).limit(limit)))
 
 
-def update_file_frequency(file_id: int, frequency: str) -> MonitoredFile:
-    db: Session = SessionLocal()
-    item = db.query(MonitoredFile).filter(MonitoredFile.id == file_id).first()
-    if not item:
-        db.close()
-        raise NoResultFound(f"File item {file_id} not found")
-    item.frequency = frequency
-    commit_with_retry(db)
-    db.refresh(item)
-    db.close()
-    return item
+def get_item(kind: str, item_id: int):
+    with read_tx() as db:
+        return _get(db, kind, item_id)
 
 
-def delete_file_item(file_id: int) -> None:
-    db: Session = SessionLocal()
-    item = db.query(MonitoredFile).filter(MonitoredFile.id == file_id).first()
-    if item:
-        db.delete(item)
-        commit_with_retry(db)
-    db.close()
+def counts(kind: str) -> dict[str, int]:
+    model = MODELS[kind]
+    out = {"active": 0, "paused": 0, "stopped": 0}
+    with read_tx() as db:
+        for status, number in db.execute(
+                _visible(select(model.status, func.count(model.id)), model).group_by(model.status)):
+            out[status.value] = number
+    return {**out, "total": sum(out.values())}
 
 
-# ---- Monitored IPs CRUD ----
-
-def get_ip_items(skip: int = 0, limit: int = 100) -> List[MonitoredIP]:
-    db: Session = SessionLocal()
-    items = db.query(MonitoredIP).offset(skip).limit(limit).all()
-    db.close()
-    return items
-
-
-def get_ip_item(ip_id: int) -> Optional[MonitoredIP]:
-    db: Session = SessionLocal()
-    item = db.query(MonitoredIP).filter(MonitoredIP.id == ip_id).first()
-    db.close()
-    return item
+def _check_path(kind: str, path: str) -> None:
+    if any(is_inside(os.path.realpath(path), own) for own in own_dirs()):
+        raise ValueError("Ce dossier est celui où le HIDS écrit : le surveiller déclencherait des alertes sans fin")
+    if kind == "file" and os.path.isdir(path):
+        raise ValueError("Ce chemin est un dossier : ajoutez-le comme dossier")
+    if kind == "folder" and os.path.exists(path) and not os.path.isdir(path):
+        raise ValueError("Ce chemin est un fichier : ajoutez-le comme fichier")
 
 
-def create_ip_item(ip_in: IPItemCreate) -> MonitoredIP:
-    db: Session = SessionLocal()
-    try:
-        existing = db.query(MonitoredIP).filter(MonitoredIP.ip == ip_in.ip).first()
-        if existing:
-            db.close()
-            return existing
-        db_item = MonitoredIP(
-            ip=ip_in.ip,
-            hostname=ip_in.hostname,
-            frequency=ip_in.frequency,
-            # status="stopped"
-            status=ip_in.status or "active"
-        )
-        db.add(db_item)
-        commit_with_retry(db)
-        db.refresh(db_item)
-        db.close()
-        return db_item
-    except IntegrityError:
-        db.rollback()
-        db.close()
-        raise
-
-
-def update_ip_item(ip_id: int, ip_in: IPItemCreate) -> MonitoredIP:
-    db: Session = SessionLocal()
-    item = db.query(MonitoredIP).filter(MonitoredIP.id == ip_id).first()
-    if not item:
-        db.close()
-        raise NoResultFound(f"IP item {ip_id} not found")
-    item.ip = ip_in.ip
-    item.hostname = ip_in.hostname
-    item.frequency = ip_in.frequency
-    commit_with_retry(db)
-    db.refresh(item)
-    db.close()
-    return item
-
-
-def update_ip_frequency(ip_id: int, frequency: str) -> MonitoredIP:
-    db: Session = SessionLocal()
-    item = db.query(MonitoredIP).filter(MonitoredIP.id == ip_id).first()
-    if not item:
-        db.close()
-        raise NoResultFound(f"IP item {ip_id} not found")
-    item.frequency = frequency
-    commit_with_retry(db)
-    db.refresh(item)
-    db.close()
-    return item
-
-
-def delete_ip_item(ip_id: int) -> None:
-    db: Session = SessionLocal()
-    item = db.query(MonitoredIP).filter(MonitoredIP.id == ip_id).first()
-    if item:
-        db.delete(item)
-        commit_with_retry(db)
-    db.close()
-
-
-# ---- Monitored Folders CRUD ----
-
-def get_folder_items(skip: int = 0, limit: int = 100) -> List[MonitoredFolder]:
-    db: Session = SessionLocal()
-    items = db.query(MonitoredFolder).offset(skip).limit(limit).all()
-    db.close()
-    return items
-
-
-def get_folder_item(folder_id: int) -> Optional[MonitoredFolder]:
-    db: Session = SessionLocal()
-    item = db.query(MonitoredFolder).filter(MonitoredFolder.id == folder_id).first()
-    db.close()
-    return item
-
-
-def create_folder_item(folder_in: FolderItemCreate) -> MonitoredFolder:
-    db: Session = SessionLocal()
-    try:
-        existing = db.query(MonitoredFolder).filter(MonitoredFolder.path == folder_in.path).first()
-        if existing:
-            db.close()
-            return existing
-        # db_item = MonitoredFolder(path=folder_in.path, frequency=folder_in.frequency, status="stopped")
-        db_item = MonitoredFolder(path=normalize_path(folder_in.path),
-                        frequency=folder_in.frequency,
-                        status=folder_in.status or "active")
-        db.add(db_item); commit_with_retry(db); db.refresh(db_item)
-        db.close()
-        return db_item
-    except IntegrityError:
-        db.rollback()
-        db.close()
-        raise
-
-
-def update_folder_item(folder_id: int, folder_in: FolderItemCreate) -> MonitoredFolder:
-    db: Session = SessionLocal()
-    item = db.query(MonitoredFolder).filter(MonitoredFolder.id == folder_id).first()
-    if not item:
-        db.close()
-        raise NoResultFound(f"Folder item {folder_id} not found")
-    item.path = normalize_path(folder_in.path) 
-    item.frequency = folder_in.frequency
-    commit_with_retry(db)
-    db.refresh(item)
-    db.close()
-    return item
-
-
-def update_folder_frequency(folder_id: int, frequency: str) -> MonitoredFolder:
-    db: Session = SessionLocal()
-    item = db.query(MonitoredFolder).filter(MonitoredFolder.id == folder_id).first()
-    if not item:
-        db.close()
-        raise NoResultFound(f"Folder item {folder_id} not found")
-    item.frequency = frequency
-    commit_with_retry(db)
-    db.refresh(item)
-    db.close()
-    return item
-
-
-def delete_folder_item(folder_id: int) -> None:
-    db: Session = SessionLocal()
-    item = db.query(MonitoredFolder).filter(MonitoredFolder.id == folder_id).first()
-    if item:
-        db.delete(item)
-        commit_with_retry(db)
-    db.close()
-
-
-# ------------------------------
-# ---- Status update functions ----
-
-def update_file_status(file_id: int, status: str) -> MonitoredFile:
-    db: Session = SessionLocal()
-    try:
-        item = db.query(MonitoredFile).filter(MonitoredFile.id == file_id).first()
-        if not item:
-            raise NoResultFound(f"File item {file_id} not found")
-
-        if status not in {"active", "paused", "stopped"}:
-            raise ValueError(f"Unsupported file status: {status}")
-
-        item.status = status
-
-        if status == "stopped":
-            # Hard stop: drop hashes so a fresh baseline is rebuilt on next run
-            item.baseline_hash = None
-            item.current_hash = None
-        # NOTE: 'paused' NE change rien aux hashes.
-
-        commit_with_retry(db)
+def add_item(kind: str, data, actor: dict):
+    """Ajoute un élément. Un chemin déjà connu retrouve son historique et ses références."""
+    model = MODELS[kind]
+    key = "ip" if kind == "ip" else "path"
+    values = data.model_dump()
+    if kind != "ip":
+        _check_path(kind, values["path"])
+    with write_tx() as db:
+        item = db.scalar(select(model).where(getattr(model, key) == values[key]))
+        revived = item is not None
+        if revived and getattr(item, "deleted_at", None) is None:
+            raise AlreadyMonitored("Déjà surveillé")
+        if revived:
+            item.deleted_at = None
+            item.frequency, item.status = values["frequency"], values["status"]
+        else:
+            item = model(**values)
+            db.add(item)
+        db.flush()
+        _audit(db, kind, item, "monitoring_added", "info",
+               f"Surveillance de {_label(item)} " + ("reprise, références conservées" if revived else "ajoutée"),
+               actor, frequency=item.frequency.value, revived=revived)
         db.refresh(item)
-        return item
-    finally:
-        db.close()
+    # Première analyse immédiate : sans elle, l'état relevé serait celui du
+    # premier passage, jusqu'à une semaine plus tard.
+    engine.schedule(kind, item, now=True)
+    return item
 
 
-def update_folder_status(folder_id: int, status: str) -> MonitoredFolder:
-    db: Session = SessionLocal()
-    try:
-        item = db.query(MonitoredFolder).filter(MonitoredFolder.id == folder_id).first()
-        if not item:
-            raise NoResultFound(f"Folder item {folder_id} not found")
-
-        if status not in {"active", "paused", "stopped"}:
-            raise ValueError(f"Unsupported folder status: {status}")
-
-        item.status = status
-
-        if status == "stopped":
-            # Arrêt fort: on oublie les états agrégés
-            item.folder_hash = None
-            item.file_count = 0
-        # 'paused' : on ne touche pas
-
-        commit_with_retry(db)
-        db.refresh(item)
-        return item
-    finally:
-        db.close()
+def set_frequency(kind: str, item_id: int, frequency, actor: dict):
+    with write_tx() as db:
+        item = _get(db, kind, item_id)
+        if item.frequency != frequency:
+            old, item.frequency = item.frequency, frequency
+            _audit(db, kind, item, "frequency_changed", "low",
+                   f"Fréquence de {_label(item)} : {old.value} → {frequency.value}", actor,
+                   before=old.value, after=frequency.value)
+    engine.schedule(kind, item)
+    return item
 
 
-def update_ip_status(ip_id: int, status: str) -> MonitoredIP:
-    """
-    Les IPs n’ont pas de vraie pause métier. On accepte 'paused' pour compat UI,
-    mais on traite 'paused' comme 'stopped' côté données (pas de hash à conserver).
-    """
-    db: Session = SessionLocal()
-    try:
-        item = db.query(MonitoredIP).filter(MonitoredIP.id == ip_id).first()
-        if not item:
-            raise NoResultFound(f"IP item {ip_id} not found")
-
-        if status not in {"active", "paused", "stopped"}:
-            raise ValueError(f"Unsupported IP status: {status}")
-
-        # Normaliser: paused -> stopped pour IP
-        normalized = "stopped" if status in {"paused", "stopped"} else "active"
-        item.status = normalized
-
-        if normalized == "stopped":
-            item.last_status = None
-
-        commit_with_retry(db)
-        db.refresh(item)
-        return item
-    finally:
-        db.close()
+def set_status(kind: str, item_id: int, status, actor: dict):
+    """Active ou suspend. Les références sont gardées dans tous les cas : ce qui
+    change pendant l'arrêt est détecté à la reprise."""
+    with write_tx() as db:
+        item = _get(db, kind, item_id)
+        if item.status != status:
+            old, item.status = item.status, status
+            _audit(db, kind, item, "status_changed", "info" if status == "active" else "medium",
+                   f"Surveillance de {_label(item)} : {old.value} → {status.value}", actor,
+                   before=old.value, after=status.value)
+    # À la reprise, vérifier tout de suite ce qui s'est passé pendant l'arrêt.
+    engine.schedule(kind, item, now=True)
+    return item
 
 
-def normalize_path(path: str) -> str:
-    if not path:
-        return path
-    # Convertir backslashes → slashes
-    path = path.replace("\\", "/")
-    # Supprimer les espaces début/fin
-    path = path.strip()
-    # Remplacer doubles slashes par simples (hors protocole type http://)
-    path = re.sub(r'(?<!:)//+', '/', path)
-    return path
+def set_all(kind: str, status, actor: dict) -> int:
+    model = MODELS[kind]
+    with read_tx() as db:
+        ids = list(db.scalars(_visible(select(model.id), model).where(model.status != status)))
+    changed = 0
+    for item_id in ids:
+        try:
+            set_status(kind, item_id, status, actor)
+            changed += 1
+        except NotFound:
+            pass  # supprimé entre-temps
+    return changed
+
+
+def remove_item(kind: str, item_id: int, actor: dict) -> None:
+    """Retire de la surveillance. Références et événements sont conservés."""
+    with write_tx() as db:
+        item = _get(db, kind, item_id)
+        _audit(db, kind, item, "monitoring_removed", "medium",
+               f"Surveillance de {_label(item)} retirée", actor)
+        if kind == "ip":
+            db.delete(item)
+        else:
+            item.deleted_at = utcnow()
+    engine.scheduler.unschedule_item(kind, item_id)

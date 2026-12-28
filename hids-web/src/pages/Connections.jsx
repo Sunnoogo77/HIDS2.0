@@ -31,14 +31,14 @@ const applyDelta = (prev, { added = [], updated = [], removed = [] } = {}) => {
   return sortConnections(Array.from(map.values()));
 };
 
-const buildWsUrl = (token, intervalMs) => {
+const buildWsUrl = (intervalMs) => {
   const base = import.meta.env.VITE_API_BASE || "";
   if (base) {
     const wsBase = base.replace(/^http/, "ws").replace(/\/api\/?$/, "");
-    return `${wsBase}/ws/network?interval_ms=${intervalMs}&token=${encodeURIComponent(token)}`;
+    return `${wsBase}/ws/network?interval_ms=${intervalMs}`;
   }
   const scheme = window.location.protocol === "https:" ? "wss" : "ws";
-  return `${scheme}://${window.location.host}/ws/network?interval_ms=${intervalMs}&token=${encodeURIComponent(token)}`;
+  return `${scheme}://${window.location.host}/ws/network?interval_ms=${intervalMs}`;
 };
 
 export default function Connections() {
@@ -63,8 +63,10 @@ export default function Connections() {
 
     const connect = () => {
       if (stopped) return;
-      ws = new WebSocket(buildWsUrl(token, streamMs));
+      ws = new WebSocket(buildWsUrl(streamMs));
       ws.onopen = () => {
+        // Le jeton passe dans un message : une URL finit dans les journaux.
+        ws.send(JSON.stringify({ token }));
         setWsActive(true);
         setError("");
         retryRef.current = 0;

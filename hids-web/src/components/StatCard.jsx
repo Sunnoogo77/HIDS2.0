@@ -1,4 +1,4 @@
-export default function StatCard({ title, value, hint, tone='accent' }){
+export default function StatCard({ title, value, hint }){
     return (
         <div className="card p-5">
         <div className="text-sm text-muted">{title}</div>

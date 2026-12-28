@@ -1,7 +1,7 @@
 // Fichier : hids-web/src/context/AuthProvider.jsx
 
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
-import { api } from '../lib/api'
+import { api, setUnauthorizedHandler } from '../lib/api'
 import { jwtDecode } from 'jwt-decode'; // Assurez-vous d'installer ce paquet
 
 const AuthCtx = createContext(null)
@@ -31,25 +31,9 @@ export function AuthProvider({ children }) {
         }
     }, [token]);
 
-    // // Quand un token existe, on demande le profil au backend
-    // useEffect(() => {
-    //     let cancelled = false;
-    //     (async () => {
-    //         if (!token) { setUser(null); return; }
-    //         try {
-    //         const me = await api.me(token);   // { id, username, email, is_admin, ... }
-    //         if (!cancelled) setUser(me);
-    //         } catch (e) {
-    //         console.error("Failed to fetch /users/me", e);
-    //         if (!cancelled) {
-    //             setUser(null);
-    //             setToken('');
-    //             localStorage.removeItem('hids.token');
-    //         }
-    //         }
-    //     })();
-    //     return () => { cancelled = true; };
-    //     }, [token]);
+
+    // Jeton expiré ou révoqué : retour à la page de connexion.
+    useEffect(() => { setUnauthorizedHandler(logout) }, []);
 
     const login = async (username, password) => {
         setLoading(true); setError('')
@@ -63,7 +47,7 @@ export function AuthProvider({ children }) {
         } finally { setLoading(false) }
     }
 
-    const logout = () => {
+    function logout() {
         setToken('')
         setUser(null); // Réinitialisez l'utilisateur
         localStorage.removeItem('hids.token')

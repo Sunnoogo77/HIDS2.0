@@ -4,14 +4,14 @@ from datetime import datetime, timezone, timedelta
 from typing import Dict, List, Optional, Tuple
 
 from app.core.logging import logger
-from app.db.session import SessionLocal
-from app.db.models import MonitoredFile, MonitoredFolder, MonitoredIP
+from app.core.scheduler import count_jobs, get_scheduler
 from app.services.network_monitor import get_current_connections
 
 
 MIN_INTERVAL_MS = 250
 MAX_INTERVAL_MS = 1000
 HEARTBEAT_SECONDS = 10
+MAX_CLIENTS = 32
 
 
 def _now() -> datetime:
@@ -22,15 +22,8 @@ def _iso(dt: datetime) -> str:
     return dt.isoformat().replace("+00:00", "Z")
 
 
-def _engine_running() -> bool:
-    db = SessionLocal()
-    try:
-        files_active = db.query(MonitoredFile).filter(MonitoredFile.status == "active").count()
-        folders_active = db.query(MonitoredFolder).filter(MonitoredFolder.status == "active").count()
-        ips_active = db.query(MonitoredIP).filter(MonitoredIP.status == "active").count()
-        return (files_active + folders_active + ips_active) > 0
-    finally:
-        db.close()
+def engine_running() -> bool:
+    return get_scheduler().running and count_jobs()["total"] > 0
 
 
 def clamp_interval_ms(interval_ms: int) -> int:
@@ -104,6 +97,10 @@ class ConnectionStreamer:
             return
         self._interval_ms = min(self._clients.values())
 
+    @property
+    def full(self) -> bool:
+        return len(self._clients) >= MAX_CLIENTS
+
     async def register(self, websocket, interval_ms: int) -> None:
         async with self._lock:
             self._clients[websocket] = clamp_interval_ms(interval_ms)
@@ -125,7 +122,7 @@ class ConnectionStreamer:
         now = time.monotonic()
         if self._engine_cached is not None and (now - self._engine_checked_at) < 1.0:
             return self._engine_cached
-        self._engine_cached = _engine_running()
+        self._engine_cached = engine_running()
         self._engine_checked_at = now
         return self._engine_cached
 
@@ -146,12 +143,19 @@ class ConnectionStreamer:
             )
             return
 
-        items, error, ts = get_current_connections()
+        # psutil est bloquant : hors de la boucle, sinon toute l'API attend.
+        items, error, ts = await asyncio.to_thread(get_current_connections)
         if error:
             await self._safe_send(websocket, {"ts": ts, "engine_running": True, "error": error})
             return
 
-        added, _, _ = calculate_delta(self._state, self._last_sent, items, now)
+        # Instantané complet et indépendant de l'état partagé : un second client
+        # recevait une liste vide et privait le premier de ses nouveautés.
+        known = {item["key"]: item for item in items}
+        added = [
+            self._state.get(key) or {**item, "first_seen": _iso(now), "last_seen": _iso(now), "count": 1}
+            for key, item in known.items()
+        ]
         await self._safe_send(
             websocket,
             {
@@ -219,7 +223,7 @@ class ConnectionStreamer:
             await self._maybe_heartbeat(now, running)
             return
 
-        items, error, ts = get_current_connections()
+        items, error, ts = await asyncio.to_thread(get_current_connections)
         if error:
             await self._broadcast({"ts": ts, "engine_running": True, "error": error})
             return

@@ -1,65 +1,71 @@
-from datetime import datetime, timedelta
-from typing import Optional
-from jose import JWTError, jwt
-from app.core.config import settings
+"""Jetons d'accès et contrôle des droits."""
+from datetime import timedelta
 
-from fastapi import Depends, HTTPException, status
+import jwt
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
+
+from app.core.audit_key import same
+from app.core.clock import utcnow
 from app.core.config import settings
-# from app.services.auth_service import  decode_access_token
-from app.db.models import User as ORMUser
-from app.db.session import SessionLocal
+from app.db.models import User
+from app.db.session import read_tx
 
-#JWT constant
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 30 #delais d'expiration du token
-
+ISSUER = "hids-web"
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 
 
-def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
-    """
-    Create a JWT token, embedding 'data' and an expiration.
-    
-    :param data: Données à inclure dans le token.
-    :param expires_delta: Durée d'expiration du token.
-    :return: Token JWT.
-    """
-    #traduire en anglais 
-    
-    to_encode = data.copy()
-    expire = datetime.utcnow() + (expires_delta or timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES))
-    to_encode.update({"exp": expire})
-    return jwt.encode(to_encode, settings.JWT_SECRET, algorithm=ALGORITHM)
+def create_access_token(user: User) -> str:
+    now = utcnow()
+    return jwt.encode(
+        {
+            "iss": ISSUER, "sub": str(user.id), "key": user.session_key,
+            # Pour l'affichage seulement : les droits sont relus en base.
+            "username": user.username, "is_admin": user.is_admin,
+            "iat": now, "exp": now + timedelta(minutes=settings.TOKEN_MINUTES),
+        },
+        settings.JWT_SECRET, algorithm=ALGORITHM,
+    )
 
 
-def decode_access_token(token: str) -> dict:
-    """
-    Decode and verify a JWT token, returning the payload or None if invalid.
-    
-    :param token: Token JWT à décoder.
-    :return: Payload du token.
-    """
-    
-    try:
-        return jwt.decode(token, settings.JWT_SECRET, algorithms=[ALGORITHM])
-    except JWTError:
+def user_from_token(token: str | None) -> User | None:
+    """Utilisateur actif désigné par un jeton encore valable, sinon None."""
+    if not token:
         return None
-
-def get_current_user(token: str = Depends(oauth2_scheme)) -> ORMUser:
-    payload = decode_access_token(token)
-    if not payload or "sub" not in payload:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authentication credentials")
-    username = payload["sub"]
-    db = SessionLocal()
-    user = db.query(ORMUser).filter(ORMUser.username == username).first()
-    db.close()
-    if not user:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    try:
+        claims = jwt.decode(token, settings.JWT_SECRET, algorithms=[ALGORITHM], issuer=ISSUER,
+                            options={"require": ["exp", "sub", "key"]})
+        user_id = int(claims["sub"])
+    except (jwt.PyJWTError, ValueError):
+        return None
+    with read_tx() as db:
+        user = db.get(User, user_id)
+    # `key` change avec le mot de passe, le rôle ou la désactivation du compte.
+    if user is None or not user.is_active or not user.session_key or not same(user.session_key, claims["key"]):
+        return None
     return user
 
-def get_current_active_user(current_user: ORMUser = Depends(get_current_user)) -> ORMUser:
-    if not current_user.is_active:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Inactive user")
-    return current_user
+
+def get_current_user(token: str = Depends(oauth2_scheme)) -> User:
+    user = user_from_token(token)
+    if user is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session invalide ou expirée",
+                            headers={"WWW-Authenticate": "Bearer"})
+    return user
+
+
+def require_admin(user: User = Depends(get_current_user)) -> User:
+    if not user.is_admin:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Réservé aux administrateurs")
+    return user
+
+
+def actor(request: Request, user: User) -> dict:
+    """Auteur d'une action, tel qu'il figure dans les événements."""
+    return {"type": "user", "name": user.username, "ip": client_ip(request)}
+
+
+def client_ip(request: Request) -> str | None:
+    return request.client.host if request.client else None
