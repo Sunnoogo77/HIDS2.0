@@ -77,7 +77,7 @@ Invoke-Test -Method GET -Url "$API/status" -Name "GET /api/status" | Out-Null
 # 1) Login admin (JSON puis FORM)
 # -----------------------------
 Write-Title "Auth: login admin (JSON then FORM)"
-$LOGIN_JSON = @{ username = "admin_Hids"; password = "SECRET_RETIRE" }
+$LOGIN_JSON = @{ username = "admin_Hids"; password = $env:HIDS_ADMIN_PASSWORD }
 $r = Invoke-Test -Method POST -Url "$API/auth/login" -Body $LOGIN_JSON -Name "POST /api/auth/login (JSON)" -Expect @(200,401,422)
 $TOKEN = $null
 if ($r.Status -eq 200 -and $r.Body -and $r.Body.access_token) { $TOKEN = $r.Body.access_token }
